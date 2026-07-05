@@ -16,6 +16,7 @@ those are set per spawned child process by the session layer.
 from __future__ import annotations
 
 import os
+import zlib
 from pathlib import Path
 
 HOST: str = os.environ.get("VMCPU_HOST", "127.0.0.1")
@@ -51,6 +52,27 @@ def bundled_tcl_dir() -> Path:
     return Path(__file__).resolve().parent / "tcl"
 
 
+def tcl_fingerprint(directory: Path) -> str:
+    """CRC32 fingerprint of all .tcl files under `directory` (depth <= 2).
+
+    Chained over sorted relative paths + file contents. Must stay
+    byte-identical to ::vmcp::server::fingerprint in vivado_server.tcl —
+    the pair is what lets get_version detect a stale plugin inside Vivado.
+    """
+    root = Path(directory).resolve()
+    rels = sorted(
+        p.relative_to(root).as_posix()
+        for pat in ("*.tcl", "*/*.tcl", "*/*/*.tcl")
+        for p in root.glob(pat)
+        if p.is_file()
+    )
+    crc = 0
+    for rel in rels:
+        crc = zlib.crc32(rel.encode("utf-8"), crc)
+        crc = zlib.crc32((root / rel).read_bytes(), crc)
+    return f"{crc & 0xFFFFFFFF:08x}"
+
+
 # -----------------------------------------------------------------------------
 # Probe / connection timing
 # -----------------------------------------------------------------------------
@@ -66,6 +88,7 @@ SPAWN_POLL_INTERVAL: float = 1.0
 COMMAND_TIMEOUTS: dict[str, float] = {
     "default": 30.0,
     "ping": 5.0,
+    "get_version": 10.0,
     "run_tcl": 600.0,
     "reload_plugin": 30.0,
     # Project ops: open/create can index a large project.

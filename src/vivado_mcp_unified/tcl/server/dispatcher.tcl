@@ -183,6 +183,26 @@ proc ::vmcp::dispatcher::handler_ping {client_id req_id params} {
     return ok
 }
 
+# ------------------------------------------------------------------------------
+# Built-in handler: `get_version`. Reports plugin version and the CRC32
+# fingerprint of the plugin sources recorded at load time, so the Python side
+# can tell whether the code running inside Vivado is stale.
+# ------------------------------------------------------------------------------
+proc ::vmcp::dispatcher::handler_get_version {client_id req_id params} {
+    set pv   "unknown"; catch { set pv   $::vmcp::server::PLUGIN_VERSION }
+    set crc  "";        catch { set crc  $::vmcp::server::LOADED_CRC }
+    set at   0;         catch { set at   $::vmcp::server::LOADED_AT }
+    set sdir "";        catch { set sdir $::vmcp::server::SCRIPT_DIR }
+    ::vmcp::protocol::send_result $client_id $req_id [list \
+        plugin_version $pv \
+        loaded_crc     $crc \
+        loaded_at      [::vmcp::json::num $at] \
+        script_dir     $sdir \
+        vivado_version [::vmcp::dispatcher::_vivado_version] \
+        tcl_version    [info patchlevel]]
+    return ok
+}
+
 proc ::vmcp::dispatcher::_vivado_version {} {
     if {[catch {version -short} v]} { return "unknown" }
     return $v
@@ -272,6 +292,9 @@ proc ::vmcp::dispatcher::handler_reload {client_id req_id params} {
     catch {::vmcp::dispatcher::register ping           ::vmcp::dispatcher::handler_ping}
     catch {::vmcp::dispatcher::register run_tcl        ::vmcp::dispatcher::handler_run_tcl}
     catch {::vmcp::dispatcher::register reload_plugin  ::vmcp::dispatcher::handler_reload}
+    catch {::vmcp::dispatcher::register get_version    ::vmcp::dispatcher::handler_get_version}
+    # Refresh the load-time fingerprint after re-sourcing handlers.
+    catch {::vmcp::server::_stamp_loaded}
 
     set summary "$ok reloaded, $fail failed"
     if {[llength $errors] > 0} {

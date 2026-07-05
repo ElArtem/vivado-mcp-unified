@@ -7,6 +7,7 @@ import json
 import pytest
 from mcp.server.fastmcp import FastMCP
 
+from vivado_mcp_unified import __version__, config
 from vivado_mcp_unified.session.manager import SessionManager
 from vivado_mcp_unified.tools import session_tools
 
@@ -51,6 +52,47 @@ async def test_session_status_reports_health(mcp_with_session):
     resp = await _call(mcp_with_session, "session_status", {})
     assert resp["ok"] is True
     assert resp["data"]["health"]["ping"] == "ok"
+
+
+async def test_get_version_current_plugin(fake_vmcp, mcp_with_session):
+    bundled_crc = config.tcl_fingerprint(config.bundled_tcl_dir())
+    fake_vmcp.handlers["get_version"] = {
+        "plugin_version": "0.1.0", "loaded_crc": bundled_crc,
+        "vivado_version": "fake-2025.2",
+    }
+    resp = await _call(mcp_with_session, "get_version", {})
+    assert resp["ok"] is True
+    assert resp["data"]["server"]["version"] == __version__
+    assert resp["data"]["server"]["bundled_tcl_crc"] == bundled_crc
+    assert resp["data"]["loaded_plugin"]["crc_matches_bundled"] is True
+
+
+async def test_get_version_stale_plugin(fake_vmcp, mcp_with_session):
+    fake_vmcp.handlers["get_version"] = {
+        "plugin_version": "0.0.9", "loaded_crc": "deadbeef",
+    }
+    resp = await _call(mcp_with_session, "get_version", {})
+    assert resp["ok"] is True
+    assert resp["data"]["loaded_plugin"]["crc_matches_bundled"] is False
+    assert "reload_plugin" in resp["hint"]
+
+
+async def test_get_version_plugin_without_handler(mcp_with_session):
+    # Fake server answers UNKNOWN_COMMAND for unregistered commands —
+    # exactly what an old plugin without get_version does.
+    resp = await _call(mcp_with_session, "get_version", {})
+    assert resp["ok"] is True
+    assert resp["data"]["loaded_plugin"]["error"] == "UNKNOWN_COMMAND"
+    assert "install" in resp["hint"]
+
+
+async def test_get_version_without_session(fake_vmcp):
+    mcp = FastMCP("test")
+    session_tools.register(mcp, SessionManager())
+    resp = await _call(mcp, "get_version", {})
+    assert resp["ok"] is True
+    assert resp["data"]["loaded_plugin"] is None
+    assert resp["data"]["server"]["bundled_tcl_crc"]
 
 
 async def test_no_session_gives_actionable_error(fake_vmcp):

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from .. import config
+from .. import __version__, config
 from ..session.discovery import find_vivado_installs
+from ..session.installer import installed_tcl_dir
 from ..session.manager import SessionManager
+from ..transport.exceptions import VivadoRemoteError
 from .common import fail, ok, tool_errors
 
 _MAX_TCL_OUTPUT = 16_000  # chars; larger output is truncated head+tail
@@ -156,6 +158,82 @@ def register(mcp, manager: SessionManager) -> None:
         session = manager.get(session_id)
         events = list(session.events)[-limit:]
         return ok({"count": len(events), "events": events})
+
+    @mcp.tool()
+    @tool_errors
+    async def get_version(session_id: str | None = None) -> str:
+        """Report MCP server / plugin versions and whether the loaded plugin is stale.
+
+        Compares three CRC32 fingerprints of the plugin's .tcl sources:
+          - bundled: what ships inside this Python package (ground truth);
+          - installed: the copy in ~/.vivado-mcp-unified used by attach mode
+            (mismatch => rerun `vivado-mcp-unified install`);
+          - loaded: what the connected Vivado actually sourced into memory
+            (mismatch => reload_plugin for handler edits, or restart Vivado).
+
+        Works without a session too (then reports only server-side info).
+        Use before testing against a real Vivado to know if a reinstall or
+        restart is needed.
+        """
+        bundled_dir = config.bundled_tcl_dir()
+        bundled_crc = config.tcl_fingerprint(bundled_dir)
+        data: dict = {
+            "server": {
+                "version": __version__,
+                "bundled_tcl_dir": str(bundled_dir),
+                "bundled_tcl_crc": bundled_crc,
+            }
+        }
+        hints: list[str] = []
+
+        inst_dir = installed_tcl_dir()
+        if inst_dir.is_dir():
+            inst_crc = config.tcl_fingerprint(inst_dir)
+            data["installed_plugin"] = {
+                "dir": str(inst_dir),
+                "crc": inst_crc,
+                "matches_bundled": inst_crc == bundled_crc,
+            }
+            if inst_crc != bundled_crc:
+                hints.append("Installed plugin copy (attach mode) is outdated: "
+                             "rerun `vivado-mcp-unified install`.")
+        else:
+            data["installed_plugin"] = None
+
+        try:
+            session = manager.get(session_id)
+        except Exception:
+            session = None
+        if session is None:
+            data["loaded_plugin"] = None
+            hints.append("No active session - loaded plugin not checked. "
+                         "start_session first for the full picture.")
+        else:
+            try:
+                pdata = await session.send_command(
+                    "get_version", {}, timeout=config.timeout_for("get_version"))
+                pdata["crc_matches_bundled"] = (
+                    pdata.get("loaded_crc") == bundled_crc)
+                data["loaded_plugin"] = pdata
+                if not pdata["crc_matches_bundled"]:
+                    hints.append(
+                        "Plugin loaded in Vivado differs from bundled sources. "
+                        "reload_plugin refreshes handlers/*; changes in "
+                        "lib/server/vivado_server.tcl need a Vivado restart "
+                        "(attach mode: reinstall first).")
+            except VivadoRemoteError as exc:
+                if exc.code == "UNKNOWN_COMMAND":
+                    data["loaded_plugin"] = {
+                        "error": "UNKNOWN_COMMAND",
+                        "crc_matches_bundled": False,
+                    }
+                    hints.append(
+                        "Plugin predates get_version - definitely outdated: "
+                        "rerun `vivado-mcp-unified install` and restart Vivado "
+                        "(or try reload_plugin).")
+                else:
+                    raise
+        return ok(data, hint=" ".join(hints) or None)
 
     @mcp.tool()
     @tool_errors

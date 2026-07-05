@@ -53,7 +53,9 @@ vivado-mcp-unified doctor
 
 **Сессии и инфраструктура**: `start_session`, `stop_session`, `list_sessions`,
 `session_status`, `list_vivado_installs`, `get_recent_events`,
-`run_tcl` (escape hatch), `reload_plugin`.
+`run_tcl` (escape hatch), `reload_plugin`, `get_version` (сверяет CRC32
+bundled / installed / загруженного в Vivado плагина — показывает, нужен ли
+`install` или перезапуск Vivado).
 
 **Проект**: `open_project`, `create_project`, `close_project`,
 `get_project_info`, `add_sources`, `add_constraints`, `set_top`,

@@ -31,6 +31,42 @@ namespace eval ::vmcp::server {}
 # ------------------------------------------------------------------------------
 set ::vmcp::server::SCRIPT_DIR [file normalize [file dirname [info script]]]
 
+# Plugin version (kept in sync with the Python package version).
+set ::vmcp::server::PLUGIN_VERSION "0.1.0"
+
+# ------------------------------------------------------------------------------
+# CRC32 fingerprint of all .tcl files under a directory (depth <= 2), chained
+# over sorted relative paths + contents. Must stay byte-identical to
+# config.tcl_fingerprint() on the Python side, which compares it against the
+# bundled sources to detect a stale loaded plugin.
+# ------------------------------------------------------------------------------
+proc ::vmcp::server::fingerprint {dir} {
+    set dir [file normalize $dir]
+    set rels [list]
+    foreach pat {*.tcl */*.tcl */*/*.tcl} {
+        foreach f [glob -nocomplain -directory $dir -types f $pat] {
+            lappend rels [string range $f [expr {[string length $dir] + 1}] end]
+        }
+    }
+    set crc 0
+    foreach rel [lsort $rels] {
+        set crc [zlib crc32 [encoding convertto utf-8 $rel] $crc]
+        set fh [open [file join $dir $rel] rb]
+        set data [read $fh]
+        close $fh
+        set crc [zlib crc32 $data $crc]
+    }
+    return [format %08x [expr {$crc & 0xFFFFFFFF}]]
+}
+
+# Record what was just sourced: fingerprint at load time (disk may change later).
+proc ::vmcp::server::_stamp_loaded {} {
+    variable SCRIPT_DIR
+    if {[catch {::vmcp::server::fingerprint $SCRIPT_DIR} crc]} { set crc "error" }
+    set ::vmcp::server::LOADED_CRC $crc
+    set ::vmcp::server::LOADED_AT  [clock seconds]
+}
+
 # ------------------------------------------------------------------------------
 # Load modules in dependency order:
 #   1. logger         (no deps)
@@ -103,6 +139,7 @@ proc ::vmcp::server::_register_builtins {} {
     ::vmcp::dispatcher::register ping           ::vmcp::dispatcher::handler_ping
     ::vmcp::dispatcher::register run_tcl        ::vmcp::dispatcher::handler_run_tcl
     ::vmcp::dispatcher::register reload_plugin  ::vmcp::dispatcher::handler_reload
+    ::vmcp::dispatcher::register get_version    ::vmcp::dispatcher::handler_get_version
 }
 
 # ------------------------------------------------------------------------------
@@ -172,6 +209,7 @@ proc ::vmcp::server::reload {} {
         }
     }
     puts "\[vmcp\] reload complete: $ok reloaded, $fail failed"
+    ::vmcp::server::_stamp_loaded
 }
 
 # ==============================================================================
@@ -184,12 +222,14 @@ if {[info exists ::vmcp::core::started] && $::vmcp::core::started} {
     # Already running. Silently re-register handlers only (hot-reload-friendly).
     ::vmcp::server::_source_all
     ::vmcp::server::_register_builtins
+    ::vmcp::server::_stamp_loaded
     return
 }
 
 ::vmcp::server::_source_all
 ::vmcp::server::_configure_logging
 ::vmcp::server::_register_builtins
+::vmcp::server::_stamp_loaded
 
 # Auto-start (can be disabled with `set ::env(VMCP_AUTOSTART) 0`).
 set _autostart 1
