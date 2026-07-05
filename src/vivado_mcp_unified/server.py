@@ -2,7 +2,9 @@
 
 Registered tool groups: session lifecycle + run_tcl (session_tools), project
 management (project_tools), synth/impl/bitstream flow (flow_tools), reports
-(report_tools), netlist queries (netlist_tools), xsim simulation (sim_tools).
+(report_tools), netlist queries (netlist_tools), xsim simulation (sim_tools),
+diagnostics (diag_tools), XDC lint/fix (xdc_tools), offline parsers
+(offline_tools).
 """
 
 from __future__ import annotations
@@ -15,12 +17,15 @@ from mcp.server.fastmcp import FastMCP
 from . import config
 from .session.manager import SessionManager
 from .tools import (
+    diag_tools,
     flow_tools,
     netlist_tools,
+    offline_tools,
     project_tools,
     report_tools,
     session_tools,
     sim_tools,
+    xdc_tools,
 )
 
 log = logging.getLogger("vivado-mcp-unified.server")
@@ -35,6 +40,11 @@ Vivado MCP server. Workflow:
    Big reports (drc/power/cdc/...) go to files — read with read_report_section.
    Simulation: launch_simulation, run_simulation (bounded time chunks),
    get_signal_values / get_scopes to inspect, close_simulation when done.
+   Diagnostics: get_next_suggestion when unsure what to do; a failed run ->
+   get_critical_warnings; negative slack -> analyze_timing_failure; before
+   bitstream/flash -> check_bitstream_readiness; XDC -> xdc_lint/xdc_auto_fix.
+   Offline (no session): parse_xpr/parse_bit_header/parse_ltx/parse_report_file,
+   compare_xci, verilog_compile_check.
 4. Prefer dedicated tools over run_tcl; run_tcl is the escape hatch for the rest.
 5. session_status diagnoses a stuck/dead session; stop_session cleans up.
 Spawned Vivado processes are children of this server; attach mode never owns
@@ -56,6 +66,9 @@ def build_server() -> tuple[FastMCP, SessionManager]:
     report_tools.register(mcp, manager)
     netlist_tools.register(mcp, manager)
     sim_tools.register(mcp, manager)
+    diag_tools.register(mcp, manager)
+    xdc_tools.register(mcp, manager)
+    offline_tools.register(mcp, manager)
     return mcp, manager
 
 

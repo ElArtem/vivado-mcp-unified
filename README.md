@@ -49,7 +49,7 @@ vivado-mcp-unified doctor
 }
 ```
 
-## Инструменты (этапы 1–3)
+## Инструменты (этапы 1–4)
 
 **Сессии и инфраструктура**: `start_session`, `stop_session`, `list_sessions`,
 `session_status`, `list_vivado_installs`, `get_recent_events`,
@@ -85,7 +85,29 @@ post-impl), `run_simulation` (время или `all`; возвращает хв
 продвигайте время ограниченными шагами; `time='all'` только для
 testbench с `$finish`.
 
-Дальше по плану: диагностика и офлайн-парсеры, constraints, hardware/ILA.
+**Диагностика**: `get_critical_warnings` (классификация ERROR/CW по
+message-ID с советами, снапшоты + diff через `compare_with_last`),
+`check_bitstream_readiness` (ворота READY/WARN/BLOCK перед прошивкой),
+`analyze_timing_failure` (паттерн каждого violating-пути: CDC /
+IO_UNREGISTERED / HIGH_FANOUT / LONG_COMBO + конкретный совет),
+`get_next_suggestion` (что делать дальше по состоянию проекта),
+`get_pre_commit_summary` (метрики для git commit body),
+`inspect_ip_params`, `get_ip_status`.
+
+**XDC**: `xdc_lint` (статический анализ <1s: конфликты пинов, пропущенные
+IOSTANDARD, clock без периода; -dict и классический синтаксис),
+`xdc_auto_fix` (dry-run по умолчанию, .bak при записи),
+`verify_io_placement` (XDC vs report_io, GT-несовпадения = CRITICAL).
+
+**Офлайн (без Vivado)**: `parse_xpr`, `parse_bit_header` (part/дата/SHA256),
+`parse_ltx` (ILA-пробы), `parse_report_file` (timing/utilization/io из
+сохранённого отчёта), `compare_xci` (diff конфигураций IP),
+`verilog_compile_check` (iverilog/verilator за секунды вместо синтеза).
+
+Офлайн-слой (`analysis/`, 18 модулей) портирован из
+[mapleleavessssssss/vivado-mcp](https://github.com/mapleleavessssssss) (MIT).
+
+Дальше по плану: constraints-обёртки, hardware/ILA/VIO/AXI, полировка.
 
 ## Переменные окружения
 

@@ -144,12 +144,42 @@ proc ::vmcp::handlers::project::_gather_info {} {
     }
     set runs_json [::vmcp::json::arr $runs]
 
+    # File counts + constraint file list (used by diagnostics: xdc_lint,
+    # get_next_suggestion). sim_only_count excludes files inherited from
+    # sources_1 so it reflects real testbench files.
+    set src_count 0
+    set constr_count 0
+    set sim_count 0
+    set constr_files [list]
+    set src_files [list]
+    catch {
+        set src_files [get_files -quiet -of_objects [get_filesets -quiet sources_1]]
+        set src_count [llength $src_files]
+    }
+    catch {
+        foreach f [get_files -quiet -of_objects [get_filesets -quiet constrs_1]] {
+            lappend constr_files "$f"
+            incr constr_count
+        }
+    }
+    catch {
+        set seen [dict create]
+        foreach f $src_files { dict set seen "$f" 1 }
+        foreach f [get_files -quiet -of_objects [get_filesets -quiet sim_1]] {
+            if {![dict exists $seen "$f"]} { incr sim_count }
+        }
+    }
+
     return [::vmcp::json::obj [list \
         name      $name \
         part      $part \
         directory $dir \
         xpr_file  $xpr \
         top       $top \
+        source_count     [::vmcp::json::num $src_count] \
+        constraint_count [::vmcp::json::num $constr_count] \
+        sim_only_count   [::vmcp::json::num $sim_count] \
+        constraint_files [::vmcp::json::arr $constr_files] \
         runs      $runs_json]]
 }
 
