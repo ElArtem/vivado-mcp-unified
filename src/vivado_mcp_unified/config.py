@@ -94,6 +94,13 @@ COMMAND_TIMEOUTS: dict[str, float] = {
     "get_ports": 300.0,
     "get_clocks": 300.0,
     "get_design_hierarchy": 300.0,
+    # Simulation: launch compiles+elaborates; run advances sim time.
+    "launch_simulation": 900.0,
+    "run_simulation": 600.0,
+    "step_simulation": 600.0,
+    "restart_simulation": 120.0,
+    "close_simulation": 60.0,
+    "get_signal_values": 600.0,
 }
 
 

@@ -49,7 +49,7 @@ vivado-mcp-unified doctor
 }
 ```
 
-## Инструменты (этапы 1–2)
+## Инструменты (этапы 1–3)
 
 **Сессии и инфраструктура**: `start_session`, `stop_session`, `list_sessions`,
 `session_status`, `list_vivado_installs`, `get_recent_events`,
@@ -73,8 +73,17 @@ vivado-mcp-unified doctor
 **Netlist**: `get_cells`, `get_nets`, `get_ports`, `get_clocks`,
 `get_design_hierarchy` — с пагинацией через `pattern`/`limit`.
 
-Дальше по плану: constraints, xsim-симуляция, hardware/ILA, диагностика и
-офлайн-парсеры.
+**Симуляция (xsim)**: `launch_simulation` (behavioral / post-synth /
+post-impl), `run_simulation` (время или `all`; возвращает хвост
+`simulate.log` с выводом `$display`), `step_simulation`,
+`restart_simulation`, `close_simulation`, `get_simulation_time`,
+`get_signal_value`, `get_signal_values`, `add_signals_to_wave`,
+`get_simulation_objects`, `get_scopes`, `set_simulation_top`,
+`add_breakpoint`, `remove_breakpoints`. Команды xsim синхронные —
+продвигайте время ограниченными шагами; `time='all'` только для
+testbench с `$finish`.
+
+Дальше по плану: диагностика и офлайн-парсеры, constraints, hardware/ILA.
 
 ## Переменные окружения
 

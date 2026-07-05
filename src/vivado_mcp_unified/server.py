@@ -2,7 +2,7 @@
 
 Registered tool groups: session lifecycle + run_tcl (session_tools), project
 management (project_tools), synth/impl/bitstream flow (flow_tools), reports
-(report_tools), netlist queries (netlist_tools).
+(report_tools), netlist queries (netlist_tools), xsim simulation (sim_tools).
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from .tools import (
     project_tools,
     report_tools,
     session_tools,
+    sim_tools,
 )
 
 log = logging.getLogger("vivado-mcp-unified.server")
@@ -32,6 +33,8 @@ Vivado MCP server. Workflow:
    track with get_run_status or block with wait_on_run.
 3. After a run: get_timing_summary (WNS), get_utilization, get_messages on errors.
    Big reports (drc/power/cdc/...) go to files — read with read_report_section.
+   Simulation: launch_simulation, run_simulation (bounded time chunks),
+   get_signal_values / get_scopes to inspect, close_simulation when done.
 4. Prefer dedicated tools over run_tcl; run_tcl is the escape hatch for the rest.
 5. session_status diagnoses a stuck/dead session; stop_session cleans up.
 Spawned Vivado processes are children of this server; attach mode never owns
@@ -52,6 +55,7 @@ def build_server() -> tuple[FastMCP, SessionManager]:
     flow_tools.register(mcp, manager)
     report_tools.register(mcp, manager)
     netlist_tools.register(mcp, manager)
+    sim_tools.register(mcp, manager)
     return mcp, manager
 
 

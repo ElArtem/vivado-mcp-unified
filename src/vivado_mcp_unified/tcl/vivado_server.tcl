@@ -56,6 +56,7 @@ proc ::vmcp::server::_source_all {} {
         [file join $dir handlers implementation.tcl] \
         [file join $dir handlers reports.tcl] \
         [file join $dir handlers netlist.tcl] \
+        [file join $dir handlers simulation.tcl] \
         [file join $dir handlers hardware.tcl] \
         [file join $dir handlers constraints.tcl] \
         [file join $dir handlers runs.tcl]]
@@ -147,6 +148,7 @@ proc ::vmcp::server::reload {} {
         [file join $dir handlers implementation.tcl] \
         [file join $dir handlers reports.tcl] \
         [file join $dir handlers netlist.tcl] \
+        [file join $dir handlers simulation.tcl] \
         [file join $dir handlers hardware.tcl] \
         [file join $dir handlers constraints.tcl] \
         [file join $dir handlers runs.tcl]]
