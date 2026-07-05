@@ -1,0 +1,69 @@
+"""vivado-mcp-unified MCP server (stdio).
+
+Registered tool groups: session lifecycle + run_tcl (session_tools), project
+management (project_tools), synth/impl/bitstream flow (flow_tools), reports
+(report_tools), netlist queries (netlist_tools).
+"""
+
+from __future__ import annotations
+
+import logging
+import sys
+
+from mcp.server.fastmcp import FastMCP
+
+from . import config
+from .session.manager import SessionManager
+from .tools import (
+    flow_tools,
+    netlist_tools,
+    project_tools,
+    report_tools,
+    session_tools,
+)
+
+log = logging.getLogger("vivado-mcp-unified.server")
+
+INSTRUCTIONS = """\
+Vivado MCP server. Workflow:
+1. start_session — 'attach' to a running Vivado, or spawn one ('gui'/'headless').
+2. open_project (or create_project + add_sources), then flow tools:
+   run_synthesis / run_implementation / generate_bitstream launch async;
+   track with get_run_status or block with wait_on_run.
+3. After a run: get_timing_summary (WNS), get_utilization, get_messages on errors.
+   Big reports (drc/power/cdc/...) go to files — read with read_report_section.
+4. Prefer dedicated tools over run_tcl; run_tcl is the escape hatch for the rest.
+5. session_status diagnoses a stuck/dead session; stop_session cleans up.
+Spawned Vivado processes are children of this server; attach mode never owns
+the user's Vivado.
+"""
+
+
+def build_server() -> tuple[FastMCP, SessionManager]:
+    logging.basicConfig(
+        level=config.LOG_LEVEL,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        stream=sys.stderr,  # stdout belongs to the MCP stdio transport
+    )
+    manager = SessionManager()
+    mcp = FastMCP("vivado-mcp-unified", instructions=INSTRUCTIONS)
+    session_tools.register(mcp, manager)
+    project_tools.register(mcp, manager)
+    flow_tools.register(mcp, manager)
+    report_tools.register(mcp, manager)
+    netlist_tools.register(mcp, manager)
+    return mcp, manager
+
+
+def serve() -> None:
+    mcp, manager = build_server()
+    try:
+        mcp.run(transport="stdio")
+    finally:
+        # Best-effort teardown of spawned Vivados on server exit.
+        import asyncio
+
+        try:
+            asyncio.run(manager.shutdown())
+        except Exception:  # noqa: BLE001
+            log.exception("shutdown cleanup failed")

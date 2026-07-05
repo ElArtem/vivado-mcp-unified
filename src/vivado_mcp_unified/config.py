@@ -1,0 +1,101 @@
+"""Configuration for vivado-mcp-unified.
+
+Environment variables:
+
+    VMCPU_HOST              host for TCP connections to the TCL plugin (default 127.0.0.1)
+    VMCPU_BASE_PORT         first port of the pool (default 7654)
+    VMCPU_PORT_POOL_SIZE    number of ports to probe/allocate (default 10)
+    VMCPU_LOGLEVEL          Python-side log level (default INFO)
+    VMCPU_VIVADO            explicit path to the vivado executable (skips discovery)
+    VMCPU_HOME              state directory (default ~/.vivado-mcp-unified)
+
+The TCL plugin itself reads VMCP_PORT / VMCP_HOST / VMCP_LOGFILE / VMCP_LOGLEVEL;
+those are set per spawned child process by the session layer.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+HOST: str = os.environ.get("VMCPU_HOST", "127.0.0.1")
+BASE_PORT: int = int(os.environ.get("VMCPU_BASE_PORT", "7654"))
+PORT_POOL_SIZE: int = int(os.environ.get("VMCPU_PORT_POOL_SIZE", "10"))
+LOG_LEVEL: str = os.environ.get("VMCPU_LOGLEVEL", "INFO").upper()
+VIVADO_OVERRIDE: str = os.environ.get("VMCPU_VIVADO", "")
+
+
+def port_pool() -> list[int]:
+    """Ports where a plugin may be listening (attach probe / spawn allocation)."""
+    return list(range(BASE_PORT, BASE_PORT + PORT_POOL_SIZE))
+
+
+def home_dir() -> Path:
+    """State directory: installed plugin copy, session workdirs, logs."""
+    override = os.environ.get("VMCPU_HOME")
+    path = Path(override) if override else Path.home() / ".vivado-mcp-unified"
+    return path
+
+
+def sessions_dir() -> Path:
+    return home_dir() / "sessions"
+
+
+def reports_dir(session_id: str) -> Path:
+    """Where report tools dump full reports for paginated reading."""
+    return home_dir() / "reports" / session_id
+
+
+def bundled_tcl_dir() -> Path:
+    """The TCL plugin shipped inside this package."""
+    return Path(__file__).resolve().parent / "tcl"
+
+
+# -----------------------------------------------------------------------------
+# Probe / connection timing
+# -----------------------------------------------------------------------------
+PROBE_TIMEOUT: float = 1.0          # single-port liveness probe (real ping request)
+ATTACH_CONNECT_TIMEOUT: float = 10.0
+SPAWN_READY_TIMEOUT_GUI: float = 240.0     # GUI can take minutes on first start
+SPAWN_READY_TIMEOUT_HEADLESS: float = 120.0
+SPAWN_POLL_INTERVAL: float = 1.0
+
+# -----------------------------------------------------------------------------
+# Per-command timeouts, seconds. Anything not listed uses "default".
+# -----------------------------------------------------------------------------
+COMMAND_TIMEOUTS: dict[str, float] = {
+    "default": 30.0,
+    "ping": 5.0,
+    "run_tcl": 600.0,
+    "reload_plugin": 30.0,
+    # Project ops: open/create can index a large project.
+    "open_project": 300.0,
+    "create_project": 300.0,
+    "close_project": 60.0,
+    "add_sources": 120.0,
+    "read_xdc": 60.0,
+    "write_xdc": 120.0,
+    "write_checkpoint": 600.0,
+    "open_checkpoint": 600.0,
+    # Reports: slow path may open a design (open_run of a large impl).
+    "get_timing_summary": 300.0,
+    "get_timing_paths": 300.0,
+    "get_utilization": 300.0,
+    "get_drc": 600.0,
+    "get_power_report": 600.0,
+    "get_cdc_report": 600.0,
+    "get_methodology_violations": 600.0,
+    "get_io_report": 300.0,
+    "get_fanout_report": 300.0,
+    "get_messages": 60.0,
+    # Netlist queries may open_run synth_1 first.
+    "get_cells": 300.0,
+    "get_nets": 300.0,
+    "get_ports": 300.0,
+    "get_clocks": 300.0,
+    "get_design_hierarchy": 300.0,
+}
+
+
+def timeout_for(command: str) -> float:
+    return COMMAND_TIMEOUTS.get(command, COMMAND_TIMEOUTS["default"])

@@ -1,0 +1,42 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "vivado-mcp-unified"
+version = "0.1.0"
+description = "Unified Vivado MCP server: TCL plugin transport, attach/spawn-gui/spawn-headless session modes."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+keywords = ["mcp", "vivado", "xilinx", "amd", "fpga", "tcl", "model-context-protocol"]
+
+dependencies = [
+    "mcp>=1.0",
+    "anyio>=4.2",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.23",
+    "ruff>=0.5",
+]
+
+[project.scripts]
+vivado-mcp-unified = "vivado_mcp_unified.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/vivado_mcp_unified"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]

@@ -1,0 +1,99 @@
+# vivado-mcp-unified
+
+Единый MCP-сервер для AMD/Xilinx Vivado. Объединяет сильные стороны четырёх
+открытых Vivado-MCP (см. `../plan.md`): транспорт через TCL-плагин внутри
+Vivado, менеджер сессий с тремя режимами подключения, инструменты с фокусом
+на структурированных ответах для LLM.
+
+## Архитектура
+
+```
+LLM (stdio MCP)
+   │
+Python MCP server (FastMCP)
+   ├── SessionManager ── attach / spawn-gui / spawn-headless
+   │        │ TCP, NDJSON (localhost)
+   │        ▼
+   │   TCL-плагин внутри Vivado (модульный, hot-reload, push-события)
+   └── Offline-слой (планируется): парсеры отчётов без Vivado
+```
+
+Режимы подключения:
+
+| Режим | Что происходит |
+|---|---|
+| `attach` | Подключение к уже запущенному Vivado (плагин автозагружается через `Vivado_init.tcl` после `vivado-mcp-unified install`) |
+| `gui` | MCP сам запускает `vivado -mode gui` — видно, что делает агент |
+| `headless` | `vivado -mode batch` + keepalive — полностью автоматический режим |
+
+## Установка
+
+```bash
+uv venv && uv pip install -e .
+# для attach-режима (один раз):
+vivado-mcp-unified install
+# диагностика окружения:
+vivado-mcp-unified doctor
+```
+
+Конфиг MCP-клиента (Cursor / Claude Code):
+
+```json
+{
+  "mcpServers": {
+    "vivado": {
+      "command": "/path/to/vivado-mcp-unified/.venv/bin/vivado-mcp-unified",
+      "args": ["serve"]
+    }
+  }
+}
+```
+
+## Инструменты (этапы 1–2)
+
+**Сессии и инфраструктура**: `start_session`, `stop_session`, `list_sessions`,
+`session_status`, `list_vivado_installs`, `get_recent_events`,
+`run_tcl` (escape hatch), `reload_plugin`.
+
+**Проект**: `open_project`, `create_project`, `close_project`,
+`get_project_info`, `add_sources`, `add_constraints`, `set_top`,
+`write_checkpoint`, `open_checkpoint`, `write_xdc`.
+
+**Flow / runs** (асинхронная модель: запуск возвращается сразу, статус —
+опросом): `run_synthesis`, `run_implementation`, `generate_bitstream`,
+`get_run_status`, `wait_on_run`, `reset_run`, `list_strategies`,
+`set_run_strategy`, `get_run_stats`.
+
+**Отчёты**: `get_timing_summary`, `get_timing_paths`, `get_utilization`,
+`get_messages`; большие отчёты пишутся в файл (`~/.vivado-mcp-unified/reports/`)
+и читаются постранично через `read_report_section`: `get_drc`,
+`get_power_report`, `get_cdc_report`, `get_methodology_violations`,
+`get_io_report`, `get_fanout_report`.
+
+**Netlist**: `get_cells`, `get_nets`, `get_ports`, `get_clocks`,
+`get_design_hierarchy` — с пагинацией через `pattern`/`limit`.
+
+Дальше по плану: constraints, xsim-симуляция, hardware/ILA, диагностика и
+офлайн-парсеры.
+
+## Переменные окружения
+
+| Переменная | Default | Описание |
+|---|---|---|
+| `VMCPU_HOST` | `127.0.0.1` | Хост TCP-подключения к плагину |
+| `VMCPU_BASE_PORT` | `7654` | Первый порт пула |
+| `VMCPU_PORT_POOL_SIZE` | `10` | Размер пула портов (probe/spawn) |
+| `VMCPU_VIVADO` | — | Явный путь к `vivado` (минуя discovery) |
+| `VMCPU_HOME` | `~/.vivado-mcp-unified` | Каталог состояния (плагин, логи сессий) |
+| `VMCPU_LOGLEVEL` | `INFO` | Уровень логов Python-стороны |
+
+## Разработка
+
+```bash
+uv pip install -e '.[dev]'
+.venv/bin/python -m pytest
+```
+
+TCL-плагин: `src/vivado_mcp_unified/tcl/` (порт из
+[newtonsart/vivado-mcp-server](https://github.com/newtonsart/vivado-mcp-server), MIT).
+Транспортный слой (`transport/`) портирован оттуда же.
