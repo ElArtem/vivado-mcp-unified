@@ -56,7 +56,10 @@ proc ::vmcp::handlers::constraints::create_clock {client_id req_id params} {
             "NOT_FOUND" "No port or pin matching '$port'"
         return
     }
-    set cmd [list create_clock -period $period]
+    # NOTE: handler procs in this namespace shadow the Vivado commands of the
+    # same name — the built command MUST be namespace-qualified (::create_clock
+    # etc.) or eval recurses into the handler ("wrong # args"). Live-caught.
+    set cmd [list ::create_clock -period $period]
     if {$name ne ""} { lappend cmd -name $name }
     if {$wave ne ""} { lappend cmd -waveform $wave }
     lappend cmd $obj
@@ -103,7 +106,7 @@ proc ::vmcp::handlers::constraints::create_generated_clock {client_id req_id par
             "NOT_FOUND" "source='$src' or target='$tgt' not found"
         return
     }
-    set cmd [list create_generated_clock -source $src_obj]
+    set cmd [list ::create_generated_clock -source $src_obj]
     if {[dict exists $params divide_by]}   { lappend cmd -divide_by [dict get $params divide_by] }
     if {[dict exists $params multiply_by]} { lappend cmd -multiply_by [dict get $params multiply_by] }
     if {[dict exists $params name] && [dict get $params name] ne ""} {
@@ -158,9 +161,9 @@ proc ::vmcp::handlers::constraints::_io_delay {direction client_id req_id params
         return
     }
     if {$direction eq "input"} {
-        set cmd [list set_input_delay -clock $clk_obj $delay]
+        set cmd [list ::set_input_delay -clock $clk_obj $delay]
     } else {
-        set cmd [list set_output_delay -clock $clk_obj $delay]
+        set cmd [list ::set_output_delay -clock $clk_obj $delay]
     }
     switch -- $kind {
         min  { lappend cmd -min }
@@ -198,7 +201,7 @@ proc ::vmcp::handlers::constraints::set_output_delay {c r p} {
 # ------------------------------------------------------------------------------
 proc ::vmcp::handlers::constraints::set_false_path {client_id req_id params} {
     if {![::vmcp::handlers::constraints::_require_design $client_id $req_id]} return
-    set cmd [list set_false_path]
+    set cmd [list ::set_false_path]
     set any 0
     foreach k {from to through} {
         if {[dict exists $params $k]} {
@@ -247,7 +250,7 @@ proc ::vmcp::handlers::constraints::set_multicycle_path {client_id req_id params
         set v [string tolower [dict get $params kind]]
         if {$v eq "hold"} { set kind "hold" }
     }
-    set cmd [list set_multicycle_path]
+    set cmd [list ::set_multicycle_path]
     switch -- $kind {
         setup { lappend cmd -setup }
         hold  { lappend cmd -hold  }
@@ -302,14 +305,21 @@ proc ::vmcp::handlers::constraints::set_clock_groups {client_id req_id params} {
         set v [string tolower [dict get $params mode]]
         if {$v eq "exclusive"} { set mode "exclusive" }
     }
-    set cmd [list set_clock_groups -${mode}]
+    set cmd [list ::set_clock_groups -${mode}]
     if {[dict exists $params name] && [dict get $params name] ne ""} {
         lappend cmd -name [dict get $params name]
     }
     foreach g $groups {
-        # $g is a list of clock names; expand so get_clocks sees each as a
-        # separate pattern arg, not a single combined pattern string.
-        lappend cmd -group [get_clocks -quiet {*}$g]
+        # $g is a list of clock names; get_clocks takes them as ONE patterns
+        # list argument — expanding with {*} trips "too many positional
+        # options". Live-caught.
+        set clks [get_clocks -quiet $g]
+        if {[llength $clks] == 0} {
+            ::vmcp::protocol::send_error $client_id $req_id \
+                "NOT_FOUND" "No clocks matching group '$g'"
+            return
+        }
+        lappend cmd -group $clks
     }
     if {[catch {eval $cmd} err opts]} {
         ::vmcp::protocol::send_error $client_id $req_id \

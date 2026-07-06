@@ -124,6 +124,31 @@ COMMAND_TIMEOUTS: dict[str, float] = {
     "restart_simulation": 120.0,
     "close_simulation": 60.0,
     "get_signal_values": 600.0,
+    # Constraints: applied to an already-open design; object queries are cheap
+    # but get_clocks/get_ports on a huge netlist can take a moment.
+    "create_clock": 60.0,
+    "create_generated_clock": 60.0,
+    "set_input_delay": 60.0,
+    "set_output_delay": 60.0,
+    "set_false_path": 60.0,
+    "set_multicycle_path": 60.0,
+    "set_clock_groups": 60.0,
+    "report_exceptions": 300.0,
+    # Hardware Manager: JTAG ops; program_device streams the whole bitstream.
+    "connect_hw": 60.0,
+    "disconnect_hw": 30.0,
+    "get_hw_info": 60.0,
+    "program_device": 600.0,
+    "list_hw_probes": 30.0,
+    "set_ila_trigger": 30.0,
+    "arm_ila": 60.0,
+    "wait_ila": 60.0,  # the tool overrides this with the caller's timeout + margin
+    "read_ila_data": 300.0,
+    "get_vio": 30.0,
+    "set_vio": 30.0,
+    "list_hw_axis": 30.0,
+    "axi_read": 60.0,
+    "axi_write": 60.0,
 }
 
 

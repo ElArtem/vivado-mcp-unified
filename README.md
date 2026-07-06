@@ -49,7 +49,7 @@ vivado-mcp-unified doctor
 }
 ```
 
-## Инструменты (этапы 1–4)
+## Инструменты (этапы 1–5)
 
 **Сессии и инфраструктура**: `start_session`, `stop_session`, `list_sessions`,
 `session_status`, `list_vivado_installs`, `get_recent_events`,
@@ -107,7 +107,23 @@ IOSTANDARD, clock без периода; -dict и классический си�
 Офлайн-слой (`analysis/`, 18 модулей) портирован из
 [mapleleavessssssss/vivado-mcp](https://github.com/mapleleavessssssss) (MIT).
 
-Дальше по плану: constraints-обёртки, hardware/ILA/VIO/AXI, полировка.
+**Constraints** (действуют на открытый in-memory дизайн; сохранение —
+`write_xdc` + повторный прогон flow): `create_clock`,
+`create_generated_clock`, `set_input_delay`, `set_output_delay`,
+`set_false_path`, `set_multicycle_path`, `set_clock_groups`,
+`report_exceptions`. В `from_`/`to`/`through` передаются простые
+имена/паттерны (`clk_a`, `sync0_reg*`) — Vivado сам резолвит их в объекты,
+обёртки `[get_clocks ...]` не нужны и не работают.
+
+**Hardware / JTAG** (нужен hw_server; обычно `localhost:3121`):
+`connect_hw`, `disconnect_hw`, `get_hw_info` (устройства + ILA/VIO +
+JTAG-to-AXI мастера), `program_device` (.bit + опционально .ltx),
+`list_hw_probes`, `arm_ila` (опционально с триггером по одной пробе),
+`wait_ila`, `read_ila_data` (CSV/VCD), `get_vio`, `set_vio`,
+`axi_read`, `axi_write`.
+
+Дальше по плану: полировка (ревизия description, агентский сценарий,
+README eng, CI).
 
 ## Переменные окружения
 

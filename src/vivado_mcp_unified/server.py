@@ -4,7 +4,8 @@ Registered tool groups: session lifecycle + run_tcl (session_tools), project
 management (project_tools), synth/impl/bitstream flow (flow_tools), reports
 (report_tools), netlist queries (netlist_tools), xsim simulation (sim_tools),
 diagnostics (diag_tools), XDC lint/fix (xdc_tools), offline parsers
-(offline_tools).
+(offline_tools), timing constraints (constraint_tools), JTAG/ILA/VIO/AXI
+hardware access (hardware_tools).
 """
 
 from __future__ import annotations
@@ -17,8 +18,10 @@ from mcp.server.fastmcp import FastMCP
 from . import config
 from .session.manager import SessionManager
 from .tools import (
+    constraint_tools,
     diag_tools,
     flow_tools,
+    hardware_tools,
     netlist_tools,
     offline_tools,
     project_tools,
@@ -45,6 +48,10 @@ Vivado MCP server. Workflow:
    bitstream/flash -> check_bitstream_readiness; XDC -> xdc_lint/xdc_auto_fix.
    Offline (no session): parse_xpr/parse_bit_header/parse_ltx/parse_report_file,
    compare_xci, verilog_compile_check.
+   Constraints (create_clock, set_false_path, ...) act on the open in-memory
+   design; persist with write_xdc, then re-run the flow.
+   Hardware: connect_hw -> program_device; ILA capture: arm_ila (with trigger)
+   -> wait_ila -> read_ila_data; VIO: get_vio/set_vio; AXI: axi_read/axi_write.
 4. Prefer dedicated tools over run_tcl; run_tcl is the escape hatch for the rest.
 5. session_status diagnoses a stuck/dead session; stop_session cleans up.
 Spawned Vivado processes are children of this server; attach mode never owns
@@ -69,6 +76,8 @@ def build_server() -> tuple[FastMCP, SessionManager]:
     diag_tools.register(mcp, manager)
     xdc_tools.register(mcp, manager)
     offline_tools.register(mcp, manager)
+    constraint_tools.register(mcp, manager)
+    hardware_tools.register(mcp, manager)
     return mcp, manager
 
 
