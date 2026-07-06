@@ -1,0 +1,122 @@
+# vivado-mcp-unified — контекст проекта
+
+Единый MCP-сервер для AMD/Xilinx Vivado: 94 инструмента, объединяющих сильные
+стороны четырёх открытых Vivado-MCP (план и обоснование — `../plan.md`).
+Разработка ведётся поэтапно (этапы 0–5 завершены, этап 6 «полировка» — в
+работе); отчёты пользователю — на русском, код/комментарии/описания тулов —
+на английском.
+
+## Архитектура
+
+```
+LLM (stdio MCP)
+   │
+Python MCP server (FastMCP)  — src/vivado_mcp_unified/
+   ├── SessionManager: attach / spawn-gui / spawn-headless
+   │        │ NDJSON over TCP (localhost, пул портов 7654..7663)
+   │        ▼
+   │   TCL-плагин ВНУТРИ Vivado — src/vivado_mcp_unified/tcl/
+   │   (модульный: server/ + handlers/*.tcl, hot-reload, push-события)
+   └── Offline-слой analysis/ — парсеры отчётов/логов БЕЗ Vivado
+```
+
+Ключевые решения:
+- **Сервер живёт на той же машине, что и Vivado** → большие логи
+  (`runme.log`, `*.sim/*/xsim/*.log`) читаются Python-ом напрямую с диска,
+  без TCL-обходов.
+- **Асинхронная модель runs**: run_synthesis/run_implementation/
+  generate_bitstream запускают и сразу возвращаются; статус — `get_run_status`
+  / `wait_on_run` (Python-side polling, диспетчер Vivado свободен).
+- **Бюджет контекста**: ответы ≤10KB; большие отчёты — в файл
+  (`~/.vivado-mcp-unified/reports/<session>/`) + `read_report_section`
+  (line-range/regex). Envelope всех тулов: `{ok, data, hint}`.
+- **Fingerprint плагина**: chained CRC32 всех `*.tcl` (глубина ≤2), считается
+  одинаково в TCL (`::vmcp::server::fingerprint`) и Python
+  (`config.tcl_fingerprint`); `get_version` сравнивает bundled / installed
+  (`~/.vivado-mcp-unified/tcl`) / loaded-in-Vivado и подсказывает
+  install / reload_plugin / перезапуск.
+
+## Структура
+
+| Путь | Что там |
+|---|---|
+| `src/vivado_mcp_unified/server.py` | Сборка FastMCP, регистрация всех групп тулов, INSTRUCTIONS |
+| `src/vivado_mcp_unified/config.py` | env (префикс `VMCPU_`), таймауты команд, fingerprint |
+| `src/vivado_mcp_unified/session/` | SessionManager, spawn/attach, installer (`Vivado_init.tcl`) |
+| `src/vivado_mcp_unified/transport/` | NDJSON TCP-клиент (порт из vivado-mcp-server, MIT) |
+| `src/vivado_mcp_unified/tools/` | Python-обёртки: session, project, flow, report, netlist, sim, diag, xdc, offline, constraint, hardware |
+| `src/vivado_mcp_unified/analysis/` | 18 offline-модулей (порт mapleleaves, MIT): парсеры xpr/bit/ltx/xci/отчётов, warning-классификация, xdc lint/fix, suggestion engine |
+| `src/vivado_mcp_unified/tcl/` | TCL-плагин: `vivado_server.tcl` (bootstrap), `server/` (core/dispatcher/protocol), `handlers/*.tcl`, `lib/json.tcl` |
+| `tests/` | 461 pytest (390 — портированные донорские parser-тесты в `tests/analysis/` + fixtures) |
+| `tests/07_PWM/` | Заведомо рабочий проект пользователя под плату A7-LITE (эталон настроек: part `xc7a100tfgg484-2`) |
+| `tests/FUTURE_PROJECT_13_FIFO_ILA_XSIM/` | Тестовый дизайн «глава 13»: async FIFO 100/200 МГц + 2 ILA + self-check TB (полигон для live-тестов; `proj/` и captures в .gitignore) |
+
+## Команды разработки
+
+```bash
+.venv/bin/python -m pytest -q          # все тесты
+.venv/bin/ruff check src tests         # линт
+.venv/bin/vivado-mcp-unified install   # переустановить плагин (после правок tcl/)
+.venv/bin/vivado-mcp-unified doctor    # диагностика окружения
+```
+
+Сервер зарегистрирован в Claude Code user-scope как `vivado-mcp-unified`
+(stdio, `.venv/bin/vivado-mcp-unified serve`) — в свежих сессиях тулы
+доступны напрямую как `mcp__vivado-mcp-unified__*`.
+
+## Железные правила проекта
+
+1. **Каждый новый тул проверяется живьём** на реальном Vivado (2025.2,
+   `/home/ortem/AMD/2025.2/Vivado/bin/vivado`) — юнит-тесты ловят не всё:
+   4 донорских бага найдены ТОЛЬКО живыми прогонами (см. TESTS.md).
+2. После правки `tcl/` — обязательно `vivado-mcp-unified install`; в живой
+   сессии хендлеры можно перегрузить `reload_plugin` без перезапуска Vivado
+   (bootstrap/протокол — только перезапуск).
+3. attach-режим никогда не убивает Vivado пользователя; spawn-процессы —
+   дети сервера, зачищаются при shutdown.
+4. Описания тулов пишутся «для LLM без контекста»: что делает, когда звать,
+   какие следующие шаги; ответы дополняются `hint`.
+5. Тул-бюджет ~94 — новые тулы добавлять только со схлопыванием
+   (пример: list_hw_axis → get_hw_info, set_ila_trigger → arm_ila).
+
+## Известные грабли (проверено живьём)
+
+- **Tcl `#` посреди строки — аргумент, а не комментарий** → только `;#`
+  (баг xdc_auto_fix донора: Vivado молча ронял set_property, битстрим падал
+  по DRC NSTD-1).
+- **Проки-хендлеры затеняют одноимённые команды Vivado в своём namespace**
+  (`create_clock`, `set_false_path`, xsim `run`/`step`/`restart`) —
+  построенные команды всегда `::`-квалифицировать.
+- **`add_files`/`get_clocks` принимают СПИСОК** — одиночный путь/паттерн с
+  пробелом («Рабочий стол») оборачивать в `[list ...]`; `{*}`-разворачивание
+  в get_clocks даёт «Too many positional options».
+- **TRIGGER_COMPARE_VALUE**: синтаксис `<op><width>'<radix><value>`
+  (`eq1'bR`), не `==BINARY_R`.
+- **run_tcl возвращает результат выражения, а не puts** — многокомандные
+  скрипты аккумулируют вывод в переменную и заканчиваются `set out`.
+- **create_clock -name в пользовательском XDC** поверх автоклока порта,
+  на который ссылаются констрейнты clk_wiz → CW Constraints 18-1055
+  (клок «completely overrides»); имя опускать.
+- **wait_on_run сразу после generate_bitstream** может вернуться на
+  устаревшем «route_design Complete!» — ждать «write_bitstream Complete».
+- **ILA CSV**: строка 2 — радиксы, данные шин в HEX; Standard FIFO даёт
+  1 такт латентности чтения (dout валиден на такт позже rd_en).
+- **xsim 2025.x**: get_objects TYPE = `in_port`/`out_port`/`reg` (старые
+  фильтры `signal|port` не матчатся); вывод `$display` — только через хвост
+  `simulate.log`.
+- В constraint-тулах `from_`/`to`/`through` — простые имена/паттерны;
+  значения НЕ проходят Tcl-подстановку, `[get_clocks ...]` не работает.
+
+## Доноры и лицензии
+
+- `newtonsart/vivado-mcp-server` (MIT) — TCL-плагин, транспорт.
+- `mapleleavessssssss/vivado-mcp` (MIT) — analysis/, диагностика.
+- `vivado_mcp` (xsim-идеи), `mcp-for-vivado` — референсы.
+Атрибуция — в README; советы/классификация переведены на английский.
+
+## Статус и что дальше
+
+Этапы 0–5 ✅ (детали и даты — `../plan.md`). Хронология live-верификации —
+`TESTS.md`. Не проверено живьём: VIO- и JTAG-to-AXI-тулы (нет таких ядер в
+тестовых дизайнах), GUI-просмотр волн симуляции. Этап 6: ревизия description,
+агентский сценарий, README eng, CI.
