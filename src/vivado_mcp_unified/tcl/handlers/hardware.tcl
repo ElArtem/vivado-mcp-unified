@@ -343,8 +343,19 @@ proc ::vmcp::handlers::hardware::set_ila_trigger {client_id req_id params} {
             "NOT_FOUND" "No probe matching '$probe_want' on ILA $ila"
         return
     }
+    # Vivado's TRIGGER_COMPARE_VALUE syntax is "<op><width>'<radix><value>",
+    # e.g. eq1'bR or ne8'hFF — NOT "<op><RADIX>_<value>" (donor bug,
+    # live-caught: "No apostrophe specified in string").
+    set op_map [dict create == eq != ne < lt <= le > gt >= ge]
+    set op_mn $op
+    if {[dict exists $op_map $op]} { set op_mn [dict get $op_map $op] }
+    set radix_map [dict create BINARY b HEX h OCTAL o UNSIGNED u SIGNED d ASCII a]
+    set rletter b
+    if {[dict exists $radix_map $radix]} { set rletter [dict get $radix_map $radix] }
+    set width 1
+    catch {set width [get_property WIDTH $probe]}
     if {[catch {
-        set_property TRIGGER_COMPARE_VALUE "${op}${radix}_${value}" $probe
+        set_property TRIGGER_COMPARE_VALUE "${op_mn}${width}'${rletter}${value}" $probe
     } err opts]} {
         ::vmcp::protocol::send_error $client_id $req_id \
             "HW_ERROR" "set trigger value failed: $err" \

@@ -18,7 +18,10 @@ set_property IOSTANDARD LVCMOS33 [get_ports rst_n]
 ## Входной clk = 50 МГц (период 20 нс). Обязательно объявить явно —
 ## иначе Vivado выдаст critical warning "clock not found" при синтезе/бит-стриме
 ## (тот же нюанс, что и в главе 6 про ILA).
-create_clock -period 20.000 -name sys_clk -waveform {0.000 10.000} [get_ports clk]
+## Без -name: клок получает имя порта 'clk', на которое ссылаются
+## внутренние констрейнты clk_wiz IP. Явное -name sys_clk даёт
+## CRITICAL WARNING Constraints 18-1055 "completely overrides clock 'clk'".
+create_clock -period 20.000 -waveform {0.000 10.000} [get_ports clk]
 
 ## Примечание: wr_clk (100 МГц) и rd_clk (200 МГц), генерируемые Clocking Wizard,
 ## Vivado определяет автоматически из параметров сгенерированного IP (clock IP

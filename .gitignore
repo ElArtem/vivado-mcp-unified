@@ -4,3 +4,7 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 dist/
+
+# Vivado test project artifacts
+tests/FUTURE_PROJECT_13_FIFO_ILA_XSIM/proj/
+tests/FUTURE_PROJECT_13_FIFO_ILA_XSIM/capture_*.csv

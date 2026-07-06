@@ -280,7 +280,10 @@ proc ::vmcp::handlers::project::read_xdc {client_id req_id params} {
     if {$fs eq ""} {
         if {[catch {current_fileset -constrset} fs]} { set fs "constrs_1" }
     }
-    if {[catch {add_files -fileset $fs -norecurse $path} added opts]} {
+    # add_files takes a LIST of files: a bare $path containing spaces (e.g.
+    # a Russian "Рабочий стол" desktop dir) gets split into bogus paths.
+    # [list ...] braces it into a single element. Live-caught.
+    if {[catch {add_files -fileset $fs -norecurse [list $path]} added opts]} {
         ::vmcp::protocol::send_error $client_id $req_id \
             "VIVADO_ERROR" "read_xdc/add_files failed: $added" \
             [dict get $opts -errorinfo]
