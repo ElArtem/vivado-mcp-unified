@@ -19,6 +19,22 @@ _LAUNCH_TIMEOUT = 120.0  # launch_runs itself (not the run) should be quick
 _STATUS_TIMEOUT = 60.0
 
 
+def _run_status_done(status: str, progress: int | float) -> bool:
+    """True when Vivado considers the run finished (possibly stale)."""
+    if "Complete" in status:
+        return True
+    # After source/constraint/strategy changes Vivado drops "* Complete!" for
+    # "Out-of-date" while keeping PROGRESS at 100 — must not spin until timeout.
+    if "Out-of-date" in status and progress >= 100:
+        return True
+    return False
+
+
+def _run_status_failed(status: str) -> bool:
+    upper = status.upper()
+    return "ERROR" in upper or "FAILED" in upper
+
+
 def register(mcp, manager: SessionManager) -> None:
 
     @mcp.tool()
@@ -132,18 +148,22 @@ def register(mcp, manager: SessionManager) -> None:
             last = await session.send_command(
                 "get_run_status", {"run": run}, timeout=_STATUS_TIMEOUT)
             status = str(last.get("status", ""))
-            if "Complete" in status:
+            progress = last.get("progress", 0)
+            if _run_status_done(status, progress):
                 stats = await session.send_command(
                     "get_run_stats", {"run": run}, timeout=_STATUS_TIMEOUT)
                 session.events.append({"ts": time.time(), "event": "run_complete",
                                        "data": {"run": run, "status": status}})
                 wns = stats.get("wns")
                 hint = None
-                if isinstance(wns, (int, float)) and wns < 0:
+                if "Out-of-date" in status:
+                    hint = ("Run finished but is now Out-of-date (project changed during "
+                            "or after the run). Re-launch with reset=true.")
+                elif isinstance(wns, (int, float)) and wns < 0:
                     hint = (f"Timing FAILED (WNS={wns}). See get_timing_paths and "
                             "consider another strategy (list_strategies).")
                 return ok({"run": run, "status": status, "completed": True, **stats}, hint)
-            if "ERROR" in status.upper() or "Failed" in status:
+            if _run_status_failed(status):
                 session.events.append({"ts": time.time(), "event": "run_failed",
                                        "data": {"run": run, "status": status}})
                 return fail(

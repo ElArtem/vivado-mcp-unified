@@ -106,6 +106,21 @@ async def test_wait_on_run_reports_failure(env):
     assert resp["error"]["code"] == "RUN_FAILED"
 
 
+async def test_wait_on_run_accepts_out_of_date_with_full_progress(env):
+    mcp, _, _, fake = env
+    fake.handlers["get_run_status"] = {
+        "run": "impl_1", "status": "Out-of-date", "progress": 100,
+    }
+    fake.handlers["get_run_stats"] = {
+        "run": "impl_1", "status": "Out-of-date", "wns": 1.09, "tns": 0.0,
+    }
+    resp = await _call(mcp, "wait_on_run",
+                       {"run": "impl_1", "timeout_sec": 5, "poll_sec": 0.01})
+    assert resp["ok"] is True
+    assert resp["data"]["completed"] is True
+    assert "Out-of-date" in resp["hint"]
+
+
 async def test_wait_on_run_timeout_keeps_run_alive_message(env):
     mcp, _, _, fake = env
     fake.handlers["get_run_status"] = {"run": "impl_1", "status": "Running", "progress": 10}
