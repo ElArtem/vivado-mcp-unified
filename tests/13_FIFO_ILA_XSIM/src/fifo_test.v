@@ -1,13 +1,23 @@
 // Chapter 13 — async FIFO across two clock domains (100/200 MHz) + 2 ILA cores.
-// Board: A7-LITE, xc7a100tfgg484-2. Top has exactly two external ports.
+// Plus a VIO core (runtime monitor/control) and a JTAG-to-AXI master driving a
+// BRAM (block design) — added purely as a live-test target for the MCP
+// get_vio/set_vio and axi_read/axi_write tools. None of these debug cores add
+// external ports: the top still has exactly two, clk and rst_n.
+// Board: A7-LITE, xc7a100tfgg484-2.
 module fifo_test(
     input clk ,
     input rst_n
 );
 localparam CNT_MAX = 200-1;
-wire  rst = ~rst_n;
 wire  locked;
 wire  fifo_rst;
+
+// VIO output probes (driven from the host with set_vio; init 0 => normal run):
+//   vio_soft_rst - extra soft reset ORed into the PLL reset;
+//   vio_hold     - when 1, pauses FIFO writes (visible on the write ILA).
+wire  vio_soft_rst;
+wire  vio_hold;
+wire  rst = (~rst_n) | vio_soft_rst;
 
 // wr_clk domain
 wire         wr_clk;
@@ -52,10 +62,13 @@ end
 
 assign din = wr_cnt + 1'b1; // 1..200
 
+// vio_hold gates the write-enable so the host can pause the burst at runtime.
+wire wr_en_eff = wr_en & ~vio_hold;
+
 dc_fifo dc_fifo (
     .rst(!locked),
     .wr_clk(wr_clk), .rd_clk(rd_clk),
-    .din(din), .wr_en(wr_en), .rd_en(rd_en),
+    .din(din), .wr_en(wr_en_eff), .rd_en(rd_en),
     .dout(dout), .full(full), .empty(empty),
     .rd_data_count(rd_data_count), .wr_data_count(wr_data_count),
     .wr_rst_busy(wr_rst_busy), .rd_rst_busy(rd_rst_busy)
@@ -79,7 +92,7 @@ end
 // foreign domain without metastability.
 ila_fifo ila_wr_clk (
     .clk(wr_clk),
-    .probe0(wr_en),
+    .probe0(wr_en_eff),
     .probe1(din)
 );
 
@@ -87,5 +100,27 @@ ila_fifo ila_rd_clk (
     .clk(rd_clk),
     .probe0(rd_en),
     .probe1(dout)
+);
+
+// VIO — clocked by wr_clk (100 MHz). Inputs are observed with get_vio,
+// outputs are driven with set_vio.
+//   probe_in0  = wr_cnt [7:0]      probe_in1  = rd_cnt [7:0]
+//   probe_in2  = {full, empty}     probe_out0 = vio_soft_rst
+//   probe_out1 = vio_hold
+vio_fifo vio_fifo (
+    .clk(wr_clk),
+    .probe_in0(wr_cnt),
+    .probe_in1(rd_cnt),
+    .probe_in2({full, empty}),
+    .probe_out0(vio_soft_rst),
+    .probe_out1(vio_hold)
+);
+
+// JTAG-to-AXI master -> AXI BRAM controller -> 8 KB dual-port BRAM,
+// mapped at 0xC0000000 (range 0x2000). Clocked by wr_clk, held out of reset
+// by rst_n. Exercise it with axi_write / axi_read against that base address.
+axi_bram_bd_wrapper inst_axi_bram (
+    .clock(wr_clk),
+    .resetn(rst_n)
 );
 endmodule
