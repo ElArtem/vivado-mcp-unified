@@ -499,11 +499,16 @@ def register(mcp, manager: SessionManager) -> None:
         'lane'). For offline comparison of two .xci files use compare_xci.
         """
         session = manager.get(session_id)
+        # get_ips objects expose the VLNV string as IPDEF (VLNV is only a
+        # property of get_ipdefs); catch keeps it working across versions.
         expr = (
             f"set __ip [get_ips -quiet {{{ip_name}}}]; "
             "if {$__ip eq \"\"} { set __out \"VMCP_IP_PARAM_ERROR:not found\" "
             "} else { "
-            "set __out \"VMCP_IP_INFO:[get_property VLNV $__ip]\\n\"; "
+            "set __vlnv \"\"; "
+            "if {[catch {set __vlnv [get_property IPDEF $__ip]}]} { "
+            "catch {set __vlnv [get_property VLNV $__ip]} }; "
+            "set __out \"VMCP_IP_INFO:$__vlnv\\n\"; "
             "foreach __p [list_property $__ip] { "
             "if {[string match CONFIG.* $__p]} { "
             "append __out \"VMCP_IP_PARAM:$__p|[get_property $__p $__ip]\\n\" } }; "

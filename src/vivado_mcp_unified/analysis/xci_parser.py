@@ -13,6 +13,7 @@ XCI 结构关键路径：
 
 from __future__ import annotations
 
+import json
 import os
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
@@ -95,6 +96,52 @@ def _simplify_param_name(ref_id: str) -> str:
     return ref_id
 
 
+def _parse_xci_json(file_path: str) -> XciConfig:
+    """Parse a modern JSON .xci (schema xilinx.com:schema:json_instance)."""
+    try:
+        with open(file_path, encoding="utf-8", errors="replace") as fh:
+            data = json.load(fh)
+    except (json.JSONDecodeError, OSError) as e:
+        raise ValueError(f"JSON 解析失败: {e}") from e
+
+    ip_inst = data.get("ip_inst")
+    if not isinstance(ip_inst, dict):
+        raise ValueError("XCI JSON 缺少 ip_inst 对象")
+
+    instance_name = ip_inst.get("xci_name", "")
+
+    # component_reference: "vendor:library:name:version"
+    comp_ref = ip_inst.get("component_reference", "")
+    ip_name = ""
+    ip_version = ""
+    if comp_ref:
+        parts = comp_ref.split(":")
+        if len(parts) >= 4:
+            ip_name = parts[2]
+            ip_version = parts[3]
+
+    params: dict[str, str] = {}
+    comp_params = ip_inst.get("parameters", {}).get("component_parameters", {})
+    if isinstance(comp_params, dict):
+        for name, entries in comp_params.items():
+            value = ""
+            if isinstance(entries, list) and entries:
+                first = entries[0]
+                if isinstance(first, dict):
+                    value = str(first.get("value", ""))
+            elif isinstance(entries, dict):
+                value = str(entries.get("value", ""))
+            params[name] = value
+
+    return XciConfig(
+        file_path=file_path,
+        ip_name=ip_name,
+        instance_name=instance_name,
+        ip_version=ip_version,
+        params=params,
+    )
+
+
 def parse_xci(file_path: str) -> XciConfig:
     """解析单个 XCI 文件，提取 IP 配置参数。
 
@@ -120,6 +167,12 @@ def parse_xci(file_path: str) -> XciConfig:
 
     if not file_path.lower().endswith(".xci"):
         raise ValueError(f"文件扩展名不是 .xci: {file_path}")
+
+    # Vivado 2020.1+ writes .xci as JSON; older versions use SPIRIT XML.
+    with open(file_path, encoding="utf-8", errors="replace") as fh:
+        head = fh.read(64).lstrip()
+    if head.startswith("{"):
+        return _parse_xci_json(file_path)
 
     try:
         tree = ET.parse(file_path)

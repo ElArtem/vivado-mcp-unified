@@ -151,14 +151,16 @@ proc ::vmcp::handlers::runs::stats {client_id req_id params} {
     }
     set wns ""; set tns ""; set whs ""; set ths ""
     set wpws ""; set failed 0
-    catch {set wns  [get_property STATS.WNS $obj]}
-    catch {set tns  [get_property STATS.TNS $obj]}
-    catch {set whs  [get_property STATS.WHS $obj]}
-    catch {set ths  [get_property STATS.THS $obj]}
-    catch {set wpws [get_property STATS.WPWS $obj]}
-    catch {set failed [get_property STATS.FAILED_ROUTES $obj]}
+    catch {set wns  [get_property -quiet STATS.WNS $obj]}
+    catch {set tns  [get_property -quiet STATS.TNS $obj]}
+    catch {set whs  [get_property -quiet STATS.WHS $obj]}
+    catch {set ths  [get_property -quiet STATS.THS $obj]}
+    if {[::vmcp::runs::is_impl_run $obj]} {
+        catch {set wpws [get_property -quiet STATS.WPWS $obj]}
+        catch {set failed [get_property -quiet STATS.FAILED_ROUTES $obj]}
+    }
     set elapsed ""
-    catch {set elapsed [get_property STATS.ELAPSED $obj]}
+    catch {set elapsed [get_property -quiet STATS.ELAPSED $obj]}
     ::vmcp::protocol::send_result $client_id $req_id \
         [::vmcp::json::obj [list \
             run      $run \

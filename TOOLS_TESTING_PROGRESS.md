@@ -7,29 +7,40 @@
 
 Легенда:
 - `[x]` — проверен, OK
-- `[!]` — проверен, есть проблема (см. «Заметки»)
+- `[!]` — проверен, есть проблема / ограничение (см. «Заметки»)
 - `[ ]` — не проверен
 
-**Сводка (2026-07-07, сессия `gui-1`, Vivado 2025.2 GUI): ~69 OK / 5 с замечаниями / 20 не проверены.**
+**Сводка (2026-07-08, сессия `gui-1`, Vivado 2025.2 GUI): ~78 OK / 2 с оговорками / 14 не проверены.**
 
 Проект: `tests/13_FIFO_ILA_XSIM/proj/13_fifo_ila_xsim.xpr` (`xc7a100tfgg484-2`).
 
-### Заметки по сессии
+### Заметки по сессиям
 
-- **Баг `wait_on_run` (исправлен):** при статусе `Out-of-date` + progress 100
-  (run завершён, но проект изменился — например `add_constraints` во время
-  ожидания) тул крутился до таймаута, т.к. искал только подстроку `Complete`.
-  Фикс: `flow_tools.py` + юнит-тест.
-- **`get_ip_status`:** ответ приходит, но парсинг таблицы Vivado даёт мусор
-  (`| axi_bram_bd_... |` в полях name/status).
-- **`inspect_ip_params`:** `get_property VLNV` — IP not found (нужна доработка).
-- **`get_nets`:** паттерн `wr_en` на impl netlist → 0 результатов (не проверяли
-  glob `*wr_en*` / открытый synth design).
-- **`compare_xci`:** `XML parsing failed` на `dc_fifo.xci`.
+**2026-07-07 (сессия 1):**
+- **Баг `wait_on_run` (исправлен, коммит d35a8f5):** статус `Out-of-date` + progress 100
+  не считался завершением → таймаут. Фикс в `flow_tools.py`.
+- В проект случайно попал `/tmp/gui_test_constraints.xdc` (исчез после reboot).
+
+**2026-07-08 (сессия 2):**
+- **`inspect_ip_params` (исправлен):** у `get_ips` нет свойства `VLNV`, нужен `IPDEF`
+  (в TCL-консоли: `get_property VLNV failed due to earlier errors`).
+- **`get_ip_status` (исправлен):** парсер заточен под текст 2019.1; Vivado 2025.2
+  отдаёт pipe-таблицу с переносами строк в ячейках.
+- **`compare_xci` (исправлен):** Vivado 2020.1+ пишет `.xci` как JSON, не SPIRIT XML.
+- **`get_run_stats` (исправлен):** чтение `STATS.WPWS` / `STATS.FAILED_ROUTES` на
+  synth-run давало `[Common 17-673]` в консоль (даже внутри `catch`). Теперь только
+  для `IS_IMPLEMENTATION=1`.
+- **`get_nets`:** на impl netlist паттерн `wr_en` без glob → 0; `*wr_en*` на synth
+  design → 3 сети. Тул OK, нужен glob.
+- **`set_output_delay`:** корректный отказ Vivado — в дизайне только входные порты
+  (`clk`, `rst_n`), output port нет.
+- **`parse_report_file`:** OK на `*_timing_summary_routed.rpt` и `*_io_placed.rpt`;
+  `runme.log` — не отчёт (ошибка выбора файла, не баг тула).
 - **`connect_hw`:** нет `hw_server`/платы — ожидаемый отказ.
 - **`verilog_compile_check`:** iverilog не установлен, тул отработал с hint.
-- **`parse_ltx` / `parse_report_file`:** не перепроверяли после пересборки impl
-  (в момент вызова артефактов не было из‑за reset run).
+- **`parse_ltx`:** `.ltx` есть после bitstream, тул ещё не перепроверен.
+- Flow: `run_synthesis` 16 с, `generate_bitstream` 49 с, `wait_on_run` без зависаний.
+  После тестовых констрейнтов WHS/THS отрицательные — не регрессия тула.
 
 ---
 
@@ -58,17 +69,17 @@
 - [x] `open_checkpoint`
 - [x] `write_xdc`
 
-## Flow (`flow_tools.py`) — 9 / 7 OK
+## Flow (`flow_tools.py`) — 9 / 9 OK
 
-- [ ] `run_synthesis`
+- [x] `run_synthesis`
 - [x] `run_implementation`
-- [ ] `generate_bitstream`
+- [x] `generate_bitstream`
 - [x] `get_run_status`
-- [x] `wait_on_run` (баг Out-of-date → исправлен)
-- [ ] `reset_run`
+- [x] `wait_on_run` (Out-of-date fix, сессия 1)
+- [x] `reset_run`
 - [x] `list_strategies`
 - [x] `set_run_strategy`
-- [x] `get_run_stats`
+- [x] `get_run_stats` (без варнов на synth, сессия 2)
 
 ## Reports (`report_tools.py`) — 11 / 11 OK
 
@@ -84,10 +95,10 @@
 - [x] `get_fanout_report`
 - [x] `read_report_section`
 
-## Netlist (`netlist_tools.py`) — 5 / 4 OK, 1 замечание
+## Netlist (`netlist_tools.py`) — 5 / 5 OK
 
 - [x] `get_cells`
-- [!] `get_nets` (пустой ответ на `wr_en`, glob не проверяли)
+- [x] `get_nets` (нужен glob, напр. `*wr_en*`)
 - [x] `get_ports`
 - [x] `get_clocks`
 - [x] `get_design_hierarchy`
@@ -109,15 +120,15 @@
 - [x] `add_breakpoint`
 - [x] `remove_breakpoints`
 
-## Diagnostics (`diag_tools.py`) — 7 / 5 OK, 2 замечания
+## Diagnostics (`diag_tools.py`) — 7 / 7 OK
 
 - [x] `get_critical_warnings`
 - [x] `check_bitstream_readiness`
 - [x] `analyze_timing_failure`
 - [x] `get_next_suggestion`
 - [x] `get_pre_commit_summary`
-- [!] `inspect_ip_params` (TCL: IP not found)
-- [!] `get_ip_status` (парсинг таблицы сломан)
+- [x] `inspect_ip_params` (IPDEF fix, сессия 2)
+- [x] `get_ip_status` (pipe-table parser, сессия 2)
 
 ## XDC (`xdc_tools.py`) — 3 / 3 OK
 
@@ -125,29 +136,29 @@
 - [x] `xdc_auto_fix` (dry_run)
 - [x] `verify_io_placement`
 
-## Offline (`offline_tools.py`) — 6 / 3 OK, 3 не доведены
+## Offline (`offline_tools.py`) — 6 / 5 OK, 1 не доведён
 
 - [x] `parse_xpr`
 - [x] `parse_bit_header`
-- [ ] `parse_ltx` (файл отсутствовал в момент вызова)
-- [ ] `parse_report_file` (runme.log отсутствовал в момент вызова)
-- [!] `compare_xci` (XML parse error)
+- [ ] `parse_ltx` (артефакт есть, тул не вызывали)
+- [x] `parse_report_file` (timing/io .rpt; не runme.log)
+- [x] `compare_xci` (JSON .xci fix, сессия 2)
 - [x] `verilog_compile_check` (без iverilog, hint)
 
-## Constraints (`constraint_tools.py`) — 8 / 6 OK, 2 не доведены
+## Constraints (`constraint_tools.py`) — 8 / 8 OK
 
 - [x] `create_clock`
 - [x] `create_generated_clock`
 - [x] `set_input_delay`
-- [ ] `set_output_delay` (прервано до вызова)
+- [x] `set_output_delay` (корректный отказ: нет output ports)
 - [x] `set_false_path`
 - [x] `set_multicycle_path`
-- [ ] `set_clock_groups` (прервано до вызова)
+- [x] `set_clock_groups`
 - [x] `report_exceptions`
 
 ## Hardware (`hardware_tools.py`) — 12 / 0 OK
 
-- [!] `connect_hw` (нет hw_server)
+- [!] `connect_hw` (нет hw_server/платы)
 - [ ] `disconnect_hw`
 - [ ] `get_hw_info`
 - [ ] `program_device`

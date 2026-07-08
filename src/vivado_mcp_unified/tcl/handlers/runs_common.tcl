@@ -62,14 +62,26 @@ proc ::vmcp::runs::maybe_emit_progress {client_id req_id status pct last_pct} {
 }
 
 # ------------------------------------------------------------------------------
+# True when the run is an implementation flow (route/bitstream stats available).
+# Synth/OOC runs lack STATS.WPWS and STATS.FAILED_ROUTES; reading them spams
+# [Common 17-673] warnings even inside catch.
+# ------------------------------------------------------------------------------
+proc ::vmcp::runs::is_impl_run {run_obj} {
+    if {$run_obj eq ""} { return 0 }
+    set v 0
+    catch { set v [get_property -quiet IS_IMPLEMENTATION $run_obj] }
+    return [string is true -strict $v]
+}
+
+# ------------------------------------------------------------------------------
 # Read cached timing stats from a run as a dict {wns .. tns .. whs .. ths ..}.
 # Missing values are empty strings.
 # ------------------------------------------------------------------------------
 proc ::vmcp::runs::timing_stats {run_name} {
     set out [dict create wns "" tns "" whs "" ths ""]
-    catch { dict set out wns [get_property STATS.WNS [get_runs $run_name]] }
-    catch { dict set out tns [get_property STATS.TNS [get_runs $run_name]] }
-    catch { dict set out whs [get_property STATS.WHS [get_runs $run_name]] }
-    catch { dict set out ths [get_property STATS.THS [get_runs $run_name]] }
+    catch { dict set out wns [get_property -quiet STATS.WNS [get_runs $run_name]] }
+    catch { dict set out tns [get_property -quiet STATS.TNS [get_runs $run_name]] }
+    catch { dict set out whs [get_property -quiet STATS.WHS [get_runs $run_name]] }
+    catch { dict set out ths [get_property -quiet STATS.THS [get_runs $run_name]] }
     return $out
 }

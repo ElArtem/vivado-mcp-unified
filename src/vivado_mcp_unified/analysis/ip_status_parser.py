@@ -25,9 +25,12 @@ _SEP_RE = re.compile(r"^[\-=\s]+$")
 _UPGRADE_KEYWORDS = (
     "upgrade is required",
     "ip upgrade required",
+    "upgrade required",
+    "upgrade ip",
     "major change",
     "minor change",
     "re-customization required",
+    "re-customize",
 )
 _CURRENT_KEYWORDS = ("current",)
 _LOCKED_KEYWORDS = ("locked", "lock is on")
@@ -78,17 +81,87 @@ def _categorize(status_text: str, lock_text: str) -> tuple[bool, bool]:
     return needs_upgrade, is_locked
 
 
+def _parse_pipe_table(lines: list[str], report: IpStatusReport) -> bool:
+    """Parse the modern (2020+) bordered ``| col | col |`` IP status table.
+
+    Cells wrap across several physical lines; continuation rows have an empty
+    first column and must be merged into the current record. Returns True if a
+    pipe table was found and parsed.
+    """
+    # Locate the header row: a pipe row naming the instance + status columns.
+    header_idx = -1
+    for i, line in enumerate(lines):
+        s = line.strip()
+        if s.startswith("|") and "Instance Name" in s and "Status" in s:
+            header_idx = i
+            break
+    if header_idx < 0:
+        return False
+
+    def cells(row: str) -> list[str]:
+        # "| a | b |" -> ["a", "b"]
+        return [c.strip() for c in row.strip().strip("|").split("|")]
+
+    headers = cells(lines[header_idx])
+    try:
+        col_name = headers.index("Instance Name")
+        col_status = headers.index("Status")
+    except ValueError:
+        return False
+    col_reco = headers.index("Recommendation") if "Recommendation" in headers else -1
+
+    records: list[list[str]] = []  # each: [name, status, reco]
+    for raw_line in lines[header_idx + 1:]:
+        line = raw_line.rstrip()
+        s = line.strip()
+        if not s:
+            continue
+        if s.startswith("+") or _SEP_RE.match(line):
+            continue
+        if not s.startswith("|"):
+            # left the table (footnotes / next section)
+            break
+        c = cells(line)
+        name = c[col_name] if col_name < len(c) else ""
+        status = c[col_status] if col_status < len(c) else ""
+        reco = c[col_reco] if 0 <= col_reco < len(c) else ""
+        if name:
+            records.append([name, status, reco])
+        elif records:
+            # continuation line: append wrapped text to the current record
+            if status:
+                records[-1][1] = (records[-1][1] + " " + status).strip()
+            if reco:
+                records[-1][2] = (records[-1][2] + " " + reco).strip()
+
+    for name, status, reco in records:
+        needs_upgrade, is_locked = _categorize(status + " " + reco, status)
+        report.ips.append(IpStatus(
+            name=name,
+            status=status,
+            lock=reco,
+            needs_upgrade=needs_upgrade,
+            is_locked=is_locked,
+        ))
+    return True
+
+
 def parse_ip_status(raw: str) -> IpStatusReport:
     """解析 report_ip_status 输出。
 
-    策略:
-    - 找到表头行(含 "IP" + "Status")
-    - 跳过分隔符行
-    - 每个数据行按 2+ 个连续空格切分列,前 3 列分别是 name / status / lock
+    支持两种格式:
+    - 新版(2020+)带边框的 ``| Instance Name | Status | ... |`` 表格(单元格换行);
+    - 老版(2019.x)纯空格分列的 ``IP  Status  Lock`` 表格。
     """
     report = IpStatusReport(raw_output=raw)
 
     lines = raw.splitlines()
+
+    # 优先尝试新版 pipe 表格
+    if _parse_pipe_table(lines, report):
+        return report
+
+    # 老版:找到表头行(含 "IP" + "Status")
     header_idx = -1
     for i, line in enumerate(lines):
         if _HEADER_RE.match(line):

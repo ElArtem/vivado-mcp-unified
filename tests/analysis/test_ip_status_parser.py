@@ -34,6 +34,36 @@ SAMPLE_NO_IP = """\
 ERROR: [Vivado 12-3645] There are no IP instances
 """
 
+# Vivado 2025.2 bordered table with wrapped (multi-line) cells.
+SAMPLE_PIPE_TABLE = """\
+IP Status Summary
+
+Project IP Instances
++----------------+------------+---------------------+--------+
+| Instance Name  | Status     | Recommendation      | Change |
+|                |            |                     | Log    |
++----------------+------------+---------------------+--------+
+| dc_fifo        | Up-to-date | No changes required |  *(1)  |
++----------------+------------+---------------------+--------+
+| axi_gpio_0     | Upgrade    | Upgrade IP          |  *(2)  |
+|                | Required   |                     |        |
++----------------+------------+---------------------+--------+
+*(1) /path/a.txt
+*(2) /path/b.txt
+"""
+
+
+def test_parses_modern_pipe_table():
+    rep = parse_ip_status(SAMPLE_PIPE_TABLE)
+    names = [ip.name for ip in rep.ips]
+    assert names == ["dc_fifo", "axi_gpio_0"]
+    # wrapped status "Upgrade" + "Required" merged
+    axi = next(ip for ip in rep.ips if ip.name == "axi_gpio_0")
+    assert "Upgrade Required" in axi.status
+    assert axi.needs_upgrade is True
+    dc = next(ip for ip in rep.ips if ip.name == "dc_fifo")
+    assert dc.needs_upgrade is False
+
 
 def test_parses_mixed_statuses():
     rep = parse_ip_status(SAMPLE_MIXED)

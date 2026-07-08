@@ -69,6 +69,49 @@ class TestParseXci:
         with pytest.raises(ValueError, match="XML 解析失败"):
             parse_xci(str(bad_file))
 
+    def test_parse_json_xci(self, tmp_path):
+        """Vivado 2020.1+ JSON .xci is parsed (component params + VLNV)."""
+        f = tmp_path / "dc_fifo.xci"
+        f.write_text(
+            '{\n'
+            '  "schema": "xilinx.com:schema:json_instance:1.0",\n'
+            '  "ip_inst": {\n'
+            '    "xci_name": "dc_fifo",\n'
+            '    "component_reference": "xilinx.com:ip:fifo_generator:13.2",\n'
+            '    "parameters": {\n'
+            '      "component_parameters": {\n'
+            '        "Fifo_Implementation": [{"value": "Independent_Clocks_Block_RAM"}],\n'
+            '        "Input_Data_Width": [{"value": "8"}]\n'
+            '      }\n'
+            '    }\n'
+            '  }\n'
+            '}\n'
+        )
+        cfg = parse_xci(str(f))
+        assert cfg.ip_name == "fifo_generator"
+        assert cfg.ip_version == "13.2"
+        assert cfg.instance_name == "dc_fifo"
+        assert cfg.params["Input_Data_Width"] == "8"
+        assert cfg.params["Fifo_Implementation"] == "Independent_Clocks_Block_RAM"
+
+    def test_compare_json_xci_modified(self, tmp_path):
+        """Two JSON .xci with one differing param produce one diff."""
+        tmpl = (
+            '{{"schema": "xilinx.com:schema:json_instance:1.0",'
+            ' "ip_inst": {{"xci_name": "dc_fifo",'
+            ' "component_reference": "xilinx.com:ip:fifo_generator:13.2",'
+            ' "parameters": {{"component_parameters": {{'
+            ' "Input_Data_Width": [{{"value": "{w}"}}]}}}}}}}}'
+        )
+        a = tmp_path / "a.xci"
+        b = tmp_path / "b.xci"
+        a.write_text(tmpl.format(w="8"))
+        b.write_text(tmpl.format(w="16"))
+        res = compare_xci_configs(parse_xci(str(a)), parse_xci(str(b)))
+        assert res.ip_match is True
+        assert res.diff_count == 1
+        assert res.diffs[0].param_name == "Input_Data_Width"
+
     def test_missing_component_instance(self, tmp_path):
         """缺少 componentInstance 元素时抛出 ValueError。"""
         minimal = tmp_path / "empty.xci"
