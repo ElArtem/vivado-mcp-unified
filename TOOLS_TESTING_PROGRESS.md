@@ -10,9 +10,11 @@
 - `[!]` — проверен, есть проблема / ограничение (см. «Заметки»)
 - `[ ]` — не проверен
 
-**Сводка (2026-07-08, сессия 3, Vivado 2025.2): 82 OK / 1 с оговоркой / 11 не проверены (все 11 — hardware-тулы, нужна плата+hw_server).**
+**Сводка (2026-07-08, сессия 5, Vivado 2025.2): 100 OK / 1 с оговоркой (пакетная запись UART). Все группы, включая Hardware (12/12), проверены живьём.**
 
 **Сессия 4 (2026-07-08): добавлена группа UART (`uart_tools.py`, 6 тулов, pyserial) поверх группы Hardware — независимо от Vivado/hw_server. Итого 100 тулов. Живьём в сессии 4 проверены все 6 UART-тулов + 3 hardware-тула (`connect_hw`/`get_hw_info`/`program_device`) — 91 OK / 1 с оговоркой / 8 не проверены.**
+
+**Сессия 5 (2026-07-08): проверены оставшиеся 9 hardware-тулов живьём на плате (ILA-захват, VIO, AXI, disconnect). Итого 100 OK / 0 не проверены (1 с оговоркой — пакетная запись UART). Найдены и исправлены 3 бага (`set_vio`, `get_vio`, `wait_ila`) + поправлен сам тест-дизайн `13_FIFO_ILA_XSIM` (см. заметку сессии 5).**
 
 Проект: `tests/13_FIFO_ILA_XSIM/proj/13_fifo_ila_xsim.xpr` (`xc7a100tfgg484-2`).
 С сессии 3 в топ `fifo_test` добавлено UART-зеркало (loopback из гл. 9): топ теперь
@@ -73,6 +75,45 @@
 - **Регрессия симуляции:** после добавления UART `SELF-CHECK PASSED: 1400 words`
   — датапас FIFO не сломан. `run_simulation` принимает аргумент `time` (не
   `duration`); `time:"all"` доходит до `$finish` на 25 us.
+
+**2026-07-08 (сессия 5, headless-спавн + плата A7-LITE):** доведена группа
+Hardware до 12/12 живьём на дизайне `13_FIFO_ILA_XSIM` (2×ILA + VIO + jtag_axi).
+Найдены и исправлены **3 бага в `handlers/hardware.tcl`** — все проявились ТОЛЬКО
+живьём:
+- **`set_vio` (исправлен):** commit пропускался. `get_hw_vios -of_objects $probe`
+  с именем-строкой пробы возвращает пусто → блок `if {$vio ne ""} {commit_hw_vio}`
+  не выполнялся, а тул всё равно рапортовал `committed:true`. OUTPUT_VALUE
+  выставлялся, но в FPGA не уходил. Фикс: резолвить VIO-core через
+  `get_hw_vios -of_objects [get_hw_probes $probe]` (объект, не строку), фолбэк на
+  `[get_hw_vios]`, и коммитить всегда.
+- **`get_vio` (исправлен):** та же причина → `refresh_hw_vio` пропускался,
+  значения были стейл. Тот же фикс резолва core.
+- **`wait_ila` (исправлен, 2 части):** (1) `wait_on_hw_ila -timeout` в Vivado — в
+  **минутах**, тул передавал секунды (30 → 30 мин), Python-транспорт отваливался
+  по своему лимиту `timeout+30`. Фикс: `-timeout [expr {$to/60.0}]`. (2)
+  `wait_on_hw_ila` в 2025.x **не бросает** исключение по таймауту → старый
+  `catch → triggered=0` не срабатывал (всегда `true`). `SAMPLE_COUNT` тоже
+  ненадёжен: при `trigger_position>0` ядро преднакапливает столько сэмплов и без
+  триггера. Фикс: `triggered` по `STATUS.CORE_STATUS` (`Full` = захват завершён;
+  `Waiting For Trigger`/`Pre-Trigger` = таймаут); в ответ добавлен `sample_count`.
+- **Правка тест-дизайна `13_FIFO_ILA_XSIM` (с разрешения пользователя):**
+  `vio_soft_rst` был заведён в reset PLL, а PLL тактирует и `dbg_hub` → soft-reset
+  через VIO глушил клок debug-hub и ILA переставал взводиться (`Labtools 27-1395
+  «core clock is slow»`). Фикс в `src/fifo_test.v`: PLL сбрасывается только от
+  `rst_n`, а `vio_soft_rst` заведён в `.rst` самого FIFO (`!locked | vio_soft_rst`)
+  — сброс чистит датапас, не трогая клок. Плюс пересобрано со стратегией
+  `Vivado Implementation Defaults` вместо `Flow_Quick` (у Quick был `THS -9.16 нс`
+  → runtime-сброс FIFO с CDC-хендшейком застревал; на Defaults `WNS +1.10`,
+  `WHS +0.048`, `THS 0` — soft-reset восстанавливает дизайн чисто, подтверждено
+  ILA-захватом `Full`/1024 после сброса).
+- **Грабля whole-core-commit:** `set_vio` коммитит VIO-core целиком, т.е.
+  пушит OUTPUT_VALUE ВСЕХ output-проб. После `program_device` Vivado-свойства
+  OUTPUT_VALUE не сбрасываются к init устройства → установка одной пробы может
+  протолкнуть стейл-значение другой. Явно задавать нужные output-пробы после
+  перепрошивки.
+- **AXI round-trip:** `axi_write 0xCAFEDECA @0xC0000000` → `axi_read` = `cafedeca`;
+  burst из 4 слов пишется/читается (в строке `data` beat'ы идут в обратном
+  порядке — так Vivado конкатенирует DATA, значения верны).
 
 **2026-07-08 (сессия 4):** добавлена группа `uart_tools.py` (pyserial,
 независимо от Vivado/hw_server) — `list_serial_ports`, `uart_open`,
@@ -202,20 +243,20 @@
 - [x] `set_clock_groups`
 - [x] `report_exceptions`
 
-## Hardware (`hardware_tools.py`) — 12 / 3 OK
+## Hardware (`hardware_tools.py`) — 12 / 12 OK
 
-- [x] `connect_hw` (сессия 4: A7-LITE, `xc7a100t_0` за Digilent-кабелем)
-- [ ] `disconnect_hw`
-- [x] `get_hw_info` (сессия 4: 2×ILA + 1×VIO + 1×AXI-мастер найдены корректно)
-- [x] `program_device` (сессия 4: `.bit`+`.ltx` `13_fifo_ila_xsim`, programmed=true)
-- [ ] `list_hw_probes`
-- [ ] `arm_ila`
-- [ ] `wait_ila`
-- [ ] `read_ila_data`
-- [ ] `get_vio`
-- [ ] `set_vio`
-- [ ] `axi_read`
-- [ ] `axi_write`
+- [x] `connect_hw` (сессия 4/5: A7-LITE, `xc7a100t_0` за Digilent-кабелем)
+- [x] `disconnect_hw` (сессия 5: `disconnected=true`)
+- [x] `get_hw_info` (сессия 4/5: 2×ILA + 1×VIO + 1×AXI-мастер найдены корректно)
+- [x] `program_device` (сессия 4/5: `.bit`+`.ltx` `13_fifo_ila_xsim`, programmed=true)
+- [x] `list_hw_probes` (сессия 5: ILA `dout`/`rd_en`, `din`/`wr_en_eff`; VIO 4 in + 2 out)
+- [x] `arm_ila` (сессия 5: триггеры `wr_en_eff==1`, `rd_en==1`)
+- [x] `wait_ila` (**исправлен**, сессия 5: см. заметку — минуты + детект по CORE_STATUS)
+- [x] `read_ila_data` (сессия 5: din/dout идут 1..200 инкрементом, целостность OK)
+- [x] `get_vio` (**исправлен**, сессия 5: refresh больше не пропускается)
+- [x] `set_vio` (**исправлен**, сессия 5: commit больше не пропускается)
+- [x] `axi_read` (сессия 5: round-trip `cafedeca`, burst 4 слова)
+- [x] `axi_write` (сессия 5: `0xCAFEDECA`→`0xC0000000`, burst OK)
 
 ## UART (`uart_tools.py`) — 6 / 6 OK
 

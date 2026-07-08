@@ -107,6 +107,25 @@ Python MCP server (FastMCP)  — src/vivado_mcp_unified/
   устаревшем «route_design Complete!» — ждать «write_bitstream Complete».
 - **ILA CSV**: строка 2 — радиксы, данные шин в HEX; Standard FIFO даёт
   1 такт латентности чтения (dout валиден на такт позже rd_en).
+- **`wait_on_hw_ila -timeout` — в МИНУТАХ** (не секундах) и **не бросает**
+  исключение по таймауту в 2025.x → факт срабатывания определять по
+  `STATUS.CORE_STATUS` (`Full` = захват; `Waiting For Trigger`/`Pre-Trigger` =
+  таймаут). `SAMPLE_COUNT` ненадёжен: при `trigger_position>0` ядро
+  преднакапливает столько сэмплов и без триггера (см. фикс `wait_ila`, сессия 5).
+- **`get_hw_vios -of_objects <имя-пробы-строкой>` → пусто** — резолвить через
+  объект: `get_hw_vios -of_objects [get_hw_probes $probe]`. Иначе `set_vio`
+  молча не коммитит (`commit_hw_vio` пропускается), `get_vio` не рефрешит
+  (стейл-значения) — оба исправлены в сессии 5.
+- **`set_vio` коммитит VIO-core целиком** (все output-пробы разом), а
+  `program_device` НЕ сбрасывает Vivado-свойства `OUTPUT_VALUE` к init
+  устройства → установка одной пробы может протолкнуть стейл-значение соседней.
+  После перепрошивки задавать нужные output-пробы явно.
+- **VIO/soft-reset НЕ заводить в reset PLL/MMCM**, если выход PLL тактирует
+  `dbg_hub`: сброс через VIO глушит клок хаба → `Labtools 27-1395 «core clock
+  is slow»`, ILA не взводится. Сбрасывать датапас (FIFO `.rst`), не клок.
+  Хабу нужен free-running клок. Также hold-нарушения (`THS<0`, напр. стратегия
+  `Flow_Quick`) ломают runtime-сброс CDC-логики (FIFO reset-хендшейк застревает)
+  — для дизайнов с рантайм-сбросом закрывать hold (стратегия Defaults).
 - **xsim 2025.x**: get_objects TYPE = `in_port`/`out_port`/`reg` (старые
   фильтры `signal|port` не матчатся); вывод `$display` — только через хвост
   `simulate.log`.

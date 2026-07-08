@@ -20,11 +20,15 @@ wire  locked;
 wire  fifo_rst;
 
 // VIO output probes (driven from the host with set_vio; init 0 => normal run):
-//   vio_soft_rst - extra soft reset ORed into the PLL reset;
+//   vio_soft_rst - soft reset of the FIFO datapath ONLY (see dc_fifo .rst);
+//                  deliberately NOT routed into the PLL reset, because the PLL
+//                  output (wr_clk) also clocks the debug hub — resetting the
+//                  PLL from a VIO would stop that clock and wedge JTAG/ILA
+//                  arming ("core clock is slow", Labtools 27-1395).
 //   vio_hold     - when 1, pauses FIFO writes (visible on the write ILA).
 wire  vio_soft_rst;
 wire  vio_hold;
-wire  rst = (~rst_n) | vio_soft_rst;
+wire  rst = ~rst_n;   // PLL reset: from the external rst_n only
 
 // wr_clk domain
 wire         wr_clk;
@@ -73,7 +77,7 @@ assign din = wr_cnt + 1'b1; // 1..200
 wire wr_en_eff = wr_en & ~vio_hold;
 
 dc_fifo dc_fifo (
-    .rst(!locked),
+    .rst(!locked | vio_soft_rst),   // soft reset clears the FIFO without touching the PLL/dbg_hub clock
     .wr_clk(wr_clk), .rd_clk(rd_clk),
     .din(din), .wr_en(wr_en_eff), .rd_en(rd_en),
     .dout(dout), .full(full), .empty(empty),

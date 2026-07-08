@@ -452,17 +452,33 @@ proc ::vmcp::handlers::hardware::wait_ila {client_id req_id params} {
             "NOT_FOUND" "No ILA matching '$want'"
         return
     }
-    set triggered 1
-    if {[catch {wait_on_hw_ila -timeout $to $ila} err]} {
-        set triggered 0
-    }
+    # wait_on_hw_ila -timeout is in MINUTES; the tool contract is seconds.
+    set to_min [expr {$to / 60.0}]
+    # wait_on_hw_ila does not reliably raise on timeout (Vivado 2025.x just
+    # returns), so decide "triggered" from the core state, not from catch.
+    # A completed capture reaches CORE_STATUS "Full" (whole window captured);
+    # a timeout stays in "Waiting For Trigger"/"Pre-Trigger". SAMPLE_COUNT is
+    # NOT a reliable flag: with trigger_position>0 the core pre-fills that many
+    # samples while still waiting, so it can be >0 without ever triggering.
+    catch {wait_on_hw_ila -timeout $to_min $ila}
     set status ""
-    catch {set status [get_property CORE_STATUS $ila]}
+    catch {set status [get_property STATUS.CORE_STATUS $ila]}
+    set samples 0
+    catch {set samples [get_property STATUS.SAMPLE_COUNT $ila]}
+    set triggered 0
+    if {![string is integer -strict $samples]} { set samples 0 }
+    if {[string match -nocase "*full*" $status]} {
+        set triggered 1
+    } elseif {[string match -nocase "*idle*" $status] && $samples > 0} {
+        # already uploaded/disarmed after a real capture
+        set triggered 1
+    }
     ::vmcp::protocol::send_result $client_id $req_id \
         [::vmcp::json::obj [list \
-            ila       $ila \
-            triggered [::vmcp::json::bool $triggered] \
-            status    $status]]
+            ila          $ila \
+            triggered    [::vmcp::json::bool $triggered] \
+            status       $status \
+            sample_count [::vmcp::json::num $samples]]]
     return ok
 }
 
@@ -540,8 +556,11 @@ proc ::vmcp::handlers::hardware::get_vio {client_id req_id params} {
             "NOT_FOUND" "No probe matching '$want'"
         return
     }
+    # Resolve the owning VIO core from the probe OBJECT (a bare probe-name
+    # string does not resolve through -of_objects); fall back to all VIO cores.
     set vio ""
-    catch {set vio [get_hw_vios -of_objects $probe]}
+    catch {set vio [get_hw_vios -quiet -of_objects [get_hw_probes -quiet $probe]]}
+    if {$vio eq ""} { catch {set vio [get_hw_vios -quiet]} }
     if {$vio ne ""} { catch {refresh_hw_vio $vio} }
     set value ""
     catch {set value [get_property INPUT_VALUE $probe]}
@@ -600,15 +619,21 @@ proc ::vmcp::handlers::hardware::set_vio {client_id req_id params} {
             [dict get $opts -errorinfo]
         return
     }
+    # Resolve the owning VIO core from the probe OBJECT (a bare probe-name
+    # string does not resolve through -of_objects); fall back to all VIO cores.
     set vio ""
-    catch {set vio [get_hw_vios -of_objects $probe]}
-    if {$vio ne ""} {
-        if {[catch {commit_hw_vio $vio} err opts]} {
-            ::vmcp::protocol::send_error $client_id $req_id \
-                "HW_ERROR" "commit_hw_vio failed: $err" \
-                [dict get $opts -errorinfo]
-            return
-        }
+    catch {set vio [get_hw_vios -quiet -of_objects [get_hw_probes -quiet $probe]]}
+    if {$vio eq ""} { catch {set vio [get_hw_vios -quiet]} }
+    if {$vio eq ""} {
+        ::vmcp::protocol::send_error $client_id $req_id \
+            "HW_ERROR" "no VIO core found to commit probe '$probe'"
+        return
+    }
+    if {[catch {commit_hw_vio $vio} err opts]} {
+        ::vmcp::protocol::send_error $client_id $req_id \
+            "HW_ERROR" "commit_hw_vio failed: $err" \
+            [dict get $opts -errorinfo]
+        return
     }
     ::vmcp::protocol::send_result $client_id $req_id \
         [::vmcp::json::obj [list \
