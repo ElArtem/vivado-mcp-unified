@@ -19,15 +19,34 @@ _LAUNCH_TIMEOUT = 120.0  # launch_runs itself (not the run) should be quick
 _STATUS_TIMEOUT = 60.0
 
 
-def _run_status_done(status: str, progress: int | float) -> bool:
-    """True when Vivado considers the run finished (possibly stale)."""
-    if "Complete" in status:
-        return True
-    # After source/constraint/strategy changes Vivado drops "* Complete!" for
-    # "Out-of-date" while keeping PROGRESS at 100 — must not spin until timeout.
+_WAIT_EXPECT_VALUES = ("auto", "impl", "bitstream")
+
+
+def _run_status_done(status: str, progress: int | float, expect: str = "auto") -> bool:
+    """True when Vivado considers the run finished for the given `expect` phase.
+
+    Relaunching an already-completed run (e.g. generate_bitstream(run='impl_1')
+    right after impl_1 finished routing) can leave STATUS reporting the OLD
+    phase ("route_design Complete!") for a moment before Vivado updates it to
+    reflect the new -to_step — a bare "Complete" substring match would report
+    done immediately on that stale snapshot. Live-caught (see CLAUDE.md).
+    expect='bitstream' therefore requires the status to explicitly name
+    write_bitstream; expect='auto' keeps the old permissive behavior for
+    run_synthesis / ad-hoc polling where this race does not apply.
+    """
+    lower = status.lower()
     if "Out-of-date" in status and progress >= 100:
+        # After source/constraint/strategy changes Vivado drops "* Complete!"
+        # for "Out-of-date" while keeping PROGRESS at 100 — must not spin
+        # until timeout, regardless of which phase we're waiting for.
         return True
-    return False
+    if expect == "bitstream":
+        return "write_bitstream" in lower and "complete" in lower
+    if expect == "impl":
+        if "write_bitstream" in lower:
+            return True
+        return "complete" in lower and ("route_design" in lower or "impl" in lower)
+    return "complete" in lower
 
 
 def _run_status_failed(status: str) -> bool:
@@ -82,7 +101,8 @@ def register(mcp, manager: SessionManager) -> None:
             params["strategy"] = strategy
         session = manager.get(session_id)
         data = await session.send_command("run_implementation", params, timeout=_LAUNCH_TIMEOUT)
-        return ok(data, hint=f"Launched. wait_on_run(run='{run}'), then get_timing_summary.")
+        return ok(data, hint=f"Launched. wait_on_run(run='{run}', expect='impl'), "
+                             "then get_timing_summary.")
 
     @mcp.tool()
     @tool_errors
@@ -103,8 +123,10 @@ def register(mcp, manager: SessionManager) -> None:
             "generate_bitstream",
             {"run": run, "jobs": jobs, "reset": reset, "wait": False},
             timeout=_LAUNCH_TIMEOUT)
-        return ok(data, hint=f"Launched. wait_on_run(run='{run}', timeout_sec=7200) "
-                             "— bitstream flows can take a long time.")
+        return ok(data, hint=f"Launched. wait_on_run(run='{run}', timeout_sec=7200, "
+                             "expect='bitstream') — bitstream flows can take a long "
+                             "time; expect='bitstream' avoids matching a leftover "
+                             "'route_design Complete!' from the prior impl run.")
 
     @mcp.tool()
     @tool_errors
@@ -132,6 +154,7 @@ def register(mcp, manager: SessionManager) -> None:
         run: str = "impl_1",
         timeout_sec: float = 3600.0,
         poll_sec: float = 10.0,
+        expect: str = "auto",
         session_id: str | None = None,
     ) -> str:
         """Block until a run completes or fails (polls status; Vivado stays responsive).
@@ -139,7 +162,18 @@ def register(mcp, manager: SessionManager) -> None:
         Use after run_synthesis/run_implementation/generate_bitstream in fully
         automatic flows. Returns final status plus WNS/TNS when available.
         On timeout the run keeps running — this only stops waiting.
+
+        expect narrows what counts as "done", to avoid a stale status snapshot
+        from the run's PREVIOUS phase being mistaken for completion right after
+        relaunch (e.g. generate_bitstream on an already-routed run can briefly
+        still report "route_design Complete!"): 'bitstream' requires
+        write_bitstream in the status, 'impl' requires a route/impl-phase
+        Complete, 'auto' (default, for run_synthesis) accepts any Complete.
         """
+        if expect not in _WAIT_EXPECT_VALUES:
+            return fail(
+                "INVALID_PARAMS",
+                f"expect must be one of {_WAIT_EXPECT_VALUES}, got {expect!r}")
         session = manager.get(session_id)
         loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout_sec
@@ -149,7 +183,7 @@ def register(mcp, manager: SessionManager) -> None:
                 "get_run_status", {"run": run}, timeout=_STATUS_TIMEOUT)
             status = str(last.get("status", ""))
             progress = last.get("progress", 0)
-            if _run_status_done(status, progress):
+            if _run_status_done(status, progress, expect):
                 stats = await session.send_command(
                     "get_run_stats", {"run": run}, timeout=_STATUS_TIMEOUT)
                 session.events.append({"ts": time.time(), "event": "run_complete",

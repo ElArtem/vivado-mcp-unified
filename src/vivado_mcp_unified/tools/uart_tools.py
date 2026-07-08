@@ -42,6 +42,13 @@ def _encode(data: str, encoding: str) -> bytes:
     raise ValueError(f"Invalid encoding {encoding!r}: use 'text' or 'hex'")
 
 
+def _byte_period(ser: serial.SerialBase) -> float:
+    """Wall-clock time to shift one byte (start+data+parity+stop bits) at the
+    port's configured baudrate — used as the pacing gap for paced writes."""
+    bits = 1 + ser.bytesize + (0 if ser.parity == serial.PARITY_NONE else 1) + ser.stopbits
+    return bits / ser.baudrate
+
+
 def _decode(payload: bytes, encoding: str) -> str:
     if encoding == "text":
         return payload.decode("utf-8", errors="replace")
@@ -149,6 +156,7 @@ def register(mcp, manager: SerialManager) -> None:
         data: str,
         encoding: str = "text",
         newline: str | None = None,
+        paced: bool = False,
         connection_id: str | None = None,
     ) -> str:
         """Write raw bytes to an open UART connection.
@@ -156,13 +164,19 @@ def register(mcp, manager: SerialManager) -> None:
         encoding: 'text' (UTF-8) or 'hex' (e.g. 'DE AD BE EF' or 'deadbeef').
         newline: optional suffix appended after encoding, e.g. '\\n' or
         '\\r\\n' for line-oriented protocols (AT commands, CLI prompts).
-        Requires uart_open first.
+        paced: send byte-by-byte with a pause (~1 byte period) between bytes
+        instead of one bulk write. A multi-byte payload sent in bulk can reach
+        a simple DUT (e.g. a UART echo core with only a single-byte TX
+        holding register, no FIFO) back-to-back and drop/corrupt bytes it had
+        no time to latch — set paced=true for such targets (single writes are
+        unaffected either way). Requires uart_open first.
         """
         conn = manager.get(connection_id)
         payload = _encode(data, encoding)
         if newline:
             payload += newline.encode("utf-8")
-        n = await conn.write_bytes(payload)
+        delay = _byte_period(conn.ser) if paced else 0.0
+        n = await conn.write_bytes(payload, inter_byte_delay=delay)
         return ok({"connection_id": conn.connection_id, "bytes_written": n})
 
     @mcp.tool()
@@ -200,6 +214,7 @@ def register(mcp, manager: SerialManager) -> None:
         encoding: str = "text",
         newline: str | None = None,
         timeout: float = 2.0,
+        paced: bool = False,
         connection_id: str | None = None,
     ) -> str:
         """Write then read in one call — the common request/response pattern.
@@ -210,12 +225,15 @@ def register(mcp, manager: SerialManager) -> None:
         whatever arrives within `timeout`. matched=false on timeout without a
         match is not a tool error — try a longer timeout or check the wiring/
         baudrate (e.g. an echo/loopback design should match its own input).
+        paced: see uart_write — set true for a multi-byte payload against a
+        DUT with a single-byte TX holding register (no FIFO).
         """
         conn = manager.get(connection_id)
         payload = _encode(data, encoding)
         if newline:
             payload += newline.encode("utf-8")
-        await conn.write_bytes(payload)
+        delay = _byte_period(conn.ser) if paced else 0.0
+        await conn.write_bytes(payload, inter_byte_delay=delay)
 
         cap = config.UART_MAX_READ_BYTES
         buf = bytearray()

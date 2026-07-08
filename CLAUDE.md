@@ -147,7 +147,7 @@ Python MCP server (FastMCP)  — src/vivado_mcp_unified/
 
 - `newtonsart/vivado-mcp-server` (MIT) — TCL-плагин, транспорт.
 - `mapleleavessssssss/vivado-mcp` (MIT) — analysis/, диагностика.
-- `vivado_mcp` (xsim-идеи), `mcp-for-vivado` — референсы.
+- `coreyhahn/vivado_mcp` (xsim-идеи), `lzw12123/mcp-for-vivado` — референсы.
 Атрибуция — в README; советы/классификация переведены на английский.
 
 ## Статус и что дальше

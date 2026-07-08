@@ -58,8 +58,35 @@ class SerialConnection:
             "opened_at": self.opened_at,
         }
 
-    async def write_bytes(self, payload: bytes) -> int:
+    async def write_bytes(self, payload: bytes, inter_byte_delay: float = 0.0) -> int:
+        """Write `payload`; if inter_byte_delay > 0, write byte-by-byte with a
+        pause between writes instead of one bulk write() call.
+
+        A bulk write() hands the whole payload to the OS/adapter TX buffer,
+        which can shift bytes onto the wire back-to-back — a DUT with only a
+        single-byte TX holding register (no RX/TX FIFO) can silently drop or
+        corrupt bytes it has no time to latch before the next one lands.
+        Live-caught on tests/09_UART's echo loop. Pacing writes at the Python
+        level creates a real extra gap on the wire, independent of the
+        adapter's own buffering.
+        """
         async with self.lock:
+            if inter_byte_delay > 0 and len(payload) > 1:
+                def _write_one(b: bytes) -> int:
+                    n = self.ser.write(b)
+                    self.ser.flush()
+                    return n if n is not None else len(b)
+
+                total = 0
+                try:
+                    for i in range(len(payload)):
+                        total += await asyncio.to_thread(_write_one, payload[i:i + 1])
+                        if i != len(payload) - 1:
+                            await asyncio.sleep(inter_byte_delay)
+                    return total
+                except serial.SerialException as exc:
+                    raise SerialError(f"Write to {self.port!r} failed: {exc}") from exc
+
             def _do() -> int:
                 n = self.ser.write(payload)
                 self.ser.flush()

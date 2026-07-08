@@ -6,8 +6,8 @@ __pycache__/
 dist/
 
 # Vivado test project artifacts
-tests/13_FIFO_ILA_XSIM/proj/
-tests/13_FIFO_ILA_XSIM/capture_*.csv
+tests/13_FIFO_ILA_UART_XSIM/proj/
+tests/13_FIFO_ILA_UART_XSIM/capture_*.csv
 
 # Local clone of fpga-jtag-axi-demo (reference for AXI tool testing)
 jtag-axi/

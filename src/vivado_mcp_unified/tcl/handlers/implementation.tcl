@@ -183,10 +183,13 @@ proc ::vmcp::handlers::impl::_poll {req_id} {
     # "Done" differs for impl vs bitstream:
     # - impl_1 Complete means place_design/route_design finished
     # - `-to_step write_bitstream` sets status to "write_bitstream Complete!"
+    # NOTE: no blind "*Complete*" fallback for bitstream — relaunching an
+    # already-routed run can briefly still report the OLD "route_design
+    # Complete!" before Vivado updates STATUS for the new -to_step, which a
+    # generic fallback would misreport as bitstream-done. Live-caught.
     set done 0
     if {$bitstream} {
-        if {[string match -nocase "*write_bitstream*Complete*" $status] || \
-            [string match -nocase "*Complete*" $status]} { set done 1 }
+        if {[string match -nocase "*write_bitstream*Complete*" $status]} { set done 1 }
     } else {
         if {[string match -nocase "*route_design Complete*" $status] || \
             [string match -nocase "*impl*Complete*" $status] || \

@@ -56,6 +56,14 @@ proc ::vmcp::handlers::constraints::create_clock {client_id req_id params} {
             "NOT_FOUND" "No port or pin matching '$port'"
         return
     }
+    # NOTE: creating a NAMED clock on a port/pin that already has one (e.g. an
+    # auto-generated clk_wiz output clock) does not merge with it — it
+    # COMPLETELY OVERRIDES it, which can silently break constraints written
+    # against the original name (Critical Warning "CW Constraints 18-1055").
+    # Detect it here (before the create_clock call replaces it) and surface it
+    # to the caller instead of overriding silently. Live-caught.
+    set existing_clock ""
+    catch { set existing_clock [get_clocks -quiet -of_objects $obj] }
     # NOTE: handler procs in this namespace shadow the Vivado commands of the
     # same name — the built command MUST be namespace-qualified (::create_clock
     # etc.) or eval recurses into the handler ("wrong # args"). Live-caught.
@@ -71,9 +79,10 @@ proc ::vmcp::handlers::constraints::create_clock {client_id req_id params} {
     }
     ::vmcp::protocol::send_result $client_id $req_id \
         [::vmcp::json::obj [list \
-            port   $port \
-            period $period \
-            name   $name]]
+            port            $port \
+            period          $period \
+            name            $name \
+            existing_clock  $existing_clock]]
     return ok
 }
 

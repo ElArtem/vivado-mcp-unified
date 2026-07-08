@@ -33,6 +33,11 @@ def register(mcp, manager: SessionManager) -> None:
         period is in ns (e.g. 10.0 for 100 MHz). waveform is optional
         '<rise> <fall>' in ns (e.g. '0 2.5' for 25% duty). Requires an open
         design; the most common fix for 'no clocks found' timing results.
+        WARNING: if `name` is given and the port/pin already has a clock
+        (e.g. an auto-generated clk_wiz output clock), this does not merge
+        with it — it completely overrides it, which can silently break
+        constraints written against the original name. Usually best to omit
+        `name` on a port that already has one; the response flags this case.
         """
         session = manager.get(session_id)
         params: dict = {"port": port, "period": period}
@@ -41,7 +46,15 @@ def register(mcp, manager: SessionManager) -> None:
         if waveform:
             params["waveform"] = waveform
         data = await session.send_command("create_clock", params)
-        return ok(data, _PERSIST_HINT)
+        existing = data.get("existing_clock")
+        if name and existing:
+            hint = (f"WARNING: port/pin already had clock '{existing}' — creating a "
+                    f"NAMED clock ('{name}') completely OVERRIDES it rather than "
+                    "merging, which can break constraints referencing the old name "
+                    "(e.g. clk_wiz's own XDC). Consider omitting name. " + _PERSIST_HINT)
+        else:
+            hint = _PERSIST_HINT
+        return ok(data, hint)
 
     @mcp.tool()
     @tool_errors
@@ -128,10 +141,15 @@ def register(mcp, manager: SessionManager) -> None:
         At least one of from_/to/through is required; each is a plain object
         name or pattern ('clk_a', 'rst_n', 'sync0_reg*') — Vivado resolves
         names to clocks/ports/cells automatically. Do NOT wrap in
-        '[get_clocks ...]' — values are passed literally, not Tcl-evaluated.
-        Use ONLY for genuinely asynchronous paths (properly synchronized CDC,
-        async resets) — a false_path on a real synchronous path hides bugs;
-        for related clocks prefer set_clock_groups or set_multicycle_path.
+        '[get_clocks ...]' or any other Tcl command — values are passed
+        LITERALLY as a string, never Tcl-evaluated. Doing so does not error:
+        Vivado treats the whole bracketed text as a literal (non-matching)
+        pattern, so the constraint silently matches zero objects and has NO
+        EFFECT — verify with report_exceptions whenever a path still shows up
+        as failing after applying an exception. Use ONLY for genuinely
+        asynchronous paths (properly synchronized CDC, async resets) — a
+        false_path on a real synchronous path hides bugs; for related clocks
+        prefer set_clock_groups or set_multicycle_path.
         """
         session = manager.get(session_id)
         params: dict = {}
@@ -160,7 +178,9 @@ def register(mcp, manager: SessionManager) -> None:
 
         For paths where data is sampled every N cycles (slow enables, CE-gated
         logic). from_/to/through take plain names/patterns like set_false_path
-        (no '[get_...]' wrappers). kind: 'setup' or 'hold'. IMPORTANT: a setup
+        — literal strings, never Tcl-evaluated; '[get_...]' wrappers silently
+        match zero objects instead of erroring (verify with
+        report_exceptions). kind: 'setup' or 'hold'. IMPORTANT: a setup
         multicycle of N usually needs a matching hold multicycle of N-1 on the
         same path — apply both, or hold is checked against the wrong edge.
         """

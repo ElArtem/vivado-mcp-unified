@@ -10,13 +10,21 @@
 - `[!]` — проверен, есть проблема / ограничение (см. «Заметки»)
 - `[ ]` — не проверен
 
-**Сводка (2026-07-08, сессия 5, Vivado 2025.2): 100 OK / 1 с оговоркой (пакетная запись UART). Все группы, включая Hardware (12/12), проверены живьём.**
+**Сводка (2026-07-08, сессия 6, Vivado 2025.2): 100 OK. Живьём перепроверены
+3 улучшенных тула (`wait_on_run`, `create_clock`, `uart_write`/`uart_send_and_expect`
+с `paced`). Пакетная запись UART закрыта параметром `paced=true` (см. сессию 6).**
 
-**Сессия 4 (2026-07-08): добавлена группа UART (`uart_tools.py`, 6 тулов, pyserial) поверх группы Hardware — независимо от Vivado/hw_server. Итого 100 тулов. Живьём в сессии 4 проверены все 6 UART-тулов + 3 hardware-тула (`connect_hw`/`get_hw_info`/`program_device`) — 91 OK / 1 с оговоркой / 8 не проверены.**
+**Сессия 5 (2026-07-08): проверены оставшиеся 9 hardware-тулов живьём на плате
+(ILA-захват, VIO, AXI, disconnect). Найдены и исправлены 3 бага (`set_vio`,
+`get_vio`, `wait_ila`) + поправлен тест-дизайн (см. заметку сессии 5).**
 
-**Сессия 5 (2026-07-08): проверены оставшиеся 9 hardware-тулов живьём на плате (ILA-захват, VIO, AXI, disconnect). Итого 100 OK / 0 не проверены (1 с оговоркой — пакетная запись UART). Найдены и исправлены 3 бага (`set_vio`, `get_vio`, `wait_ila`) + поправлен сам тест-дизайн `13_FIFO_ILA_XSIM` (см. заметку сессии 5).**
+**Сессия 6 (2026-07-08): закрыты грабли из аудита CLAUDE.md — доработаны тулы
+по пунктам N7/N6/N16 (+ усилены docstring'и constraint-тулов по N14). Живая
+проверка на плате A7-LITE, проект `tests/13_FIFO_ILA_UART_XSIM` (headless-спавн,
+JTAG `/dev/ttyUSB0` Digilent, UART `/dev/ttyUSB1` CH340 38400). См. заметку
+сессии 6.**
 
-Проект: `tests/13_FIFO_ILA_XSIM/proj/13_fifo_ila_xsim.xpr` (`xc7a100tfgg484-2`).
+Проект: `tests/13_FIFO_ILA_UART_XSIM/proj/13_fifo_ila_xsim.xpr` (`xc7a100tfgg484-2`).
 С сессии 3 в топ `fifo_test` добавлено UART-зеркало (loopback из гл. 9): топ теперь
 имеет 4 внешних порта — `clk`, `rst_n`, `rs232_rx` (in), `rs232_tx` (**out**).
 
@@ -115,6 +123,33 @@ Hardware до 12/12 живьём на дизайне `13_FIFO_ILA_XSIM` (2×ILA 
   burst из 4 слов пишется/читается (в строке `data` beat'ы идут в обратном
   порядке — так Vivado конкатенирует DATA, значения верны).
 
+**2026-07-08 (сессия 6, headless-спавн + плата A7-LITE):** перепроверены
+улучшения по аудиту «известных граблей» (CLAUDE.md). Проект переименован в
+`tests/13_FIFO_ILA_UART_XSIM` (отражает UART-зеркало в дизайне).
+- **`wait_on_run` (улучшен, N7):** добавлен параметр `expect` (`auto`/`impl`/
+  `bitstream`). `expect='bitstream'` не принимает устаревший `route_design
+  Complete!` сразу после `generate_bitstream` на уже завершённом impl-run.
+  Живьём: `generate_bitstream(reset=true)` → `wait_on_run(expect='bitstream')`
+  → `write_bitstream Complete!`, WNS +1.10 (~1 мин инкрементальная пересборка).
+  В TCL-поллинге (`implementation.tcl`) убран слепой fallback `*Complete*` для
+  bitstream-режима.
+- **`create_clock` (улучшен, N6):** перед созданием клока проверяется
+  `get_clocks -of_objects` — если порт уже имеет клок и задан `name`, в ответе
+  `existing_clock` + WARNING-hint про полное переопределение (не merge).
+  Живьём: `create_clock(port='clk', period=20, name='sys_clk')` →
+  `existing_clock:'clk'`, hint про override clk_wiz-констрейнов.
+- **`uart_write` / `uart_send_and_expect` (улучшены, N16):** параметр
+  `paced=true` — побайтовая запись с паузой ~1 byte period вместо bulk
+  `ser.write()`. Живьём на echo-loop `uart_loop` @ 38400, 16 байт
+  `0123456789ABCDEF`: без `paced` → `013468ABEEF` (11 байт, `matched:false`);
+  с `paced` → полный echo 16/16 (`matched:true`). После `program_device` —
+  снова OK.
+- **`set_false_path` / `set_multicycle_path` (docstring, N14):** усилено
+  предупреждение — `[get_clocks ...]` передаётся буквально, матчит 0 объектов
+  без ошибки; pattern recognition в коде намеренно не добавлялся.
+- **Прошивка:** `program_device` с `fifo_test.bit` + `fifo_test.ltx` → 2×ILA +
+  VIO + AXI master видны в `get_hw_info`.
+
 **2026-07-08 (сессия 4):** добавлена группа `uart_tools.py` (pyserial,
 независимо от Vivado/hw_server) — `list_serial_ports`, `uart_open`,
 `uart_close`, `uart_write`, `uart_read`, `uart_send_and_expect`.
@@ -162,7 +197,7 @@ Hardware до 12/12 живьём на дизайне `13_FIFO_ILA_XSIM` (2×ILA 
 - [x] `run_implementation`
 - [x] `generate_bitstream`
 - [x] `get_run_status`
-- [x] `wait_on_run` (Out-of-date fix, сессия 1)
+- [x] `wait_on_run` (Out-of-date fix, сессия 1; `expect='bitstream'`, сессия 6)
 - [x] `reset_run`
 - [x] `list_strategies`
 - [x] `set_run_strategy`
@@ -234,7 +269,7 @@ Hardware до 12/12 живьём на дизайне `13_FIFO_ILA_XSIM` (2×ILA 
 
 ## Constraints (`constraint_tools.py`) — 8 / 8 OK
 
-- [x] `create_clock`
+- [x] `create_clock` (warning на override существующего клока, сессия 6)
 - [x] `create_generated_clock`
 - [x] `set_input_delay`
 - [x] `set_output_delay` (сессия 3: полноценно на `rs232_tx`, max + min/add)
@@ -261,14 +296,16 @@ Hardware до 12/12 живьём на дизайне `13_FIFO_ILA_XSIM` (2×ILA 
 ## UART (`uart_tools.py`) — 6 / 6 OK
 
 Независимо от Vivado/hw_server; юнит-тесты на `serial.serial_for_url("loop://")`
-пройдены (`tests/test_uart_tools.py`). Живая проверка (сессия 4) — на
+пройдены (`tests/test_uart_tools.py`). Живая проверка (сессии 4 и 6) — на
 `/dev/ttyUSB1` (CH340), 38400 8N1, через UART-петлю (`rs232_rx`/`rs232_tx`) в
-проекте `13_fifo_ila_xsim`. Подробности и находка про пакетную запись — в
-`TESTS.md`.
+проекте `13_fifo_ila_xsim`. Пакетная запись без `paced` на DUT с однобайтовым
+TX-holding-register ломает байты — использовать `paced=true` или одиночные
+записи (сессия 6).
 
 - [x] `list_serial_ports` (нашёл `/dev/ttyUSB1` CH340 и `/dev/ttyUSB0` Digilent)
 - [x] `uart_open` (`/dev/ttyUSB1`, 38400 8N1)
 - [x] `uart_close`
-- [x] `uart_write` (одиночные байты и короткие строки — без искажений)
+- [x] `uart_write` (одиночные байты OK; multi-byte — `paced=true`, сессия 6)
 - [x] `uart_read`
-- [x] `uart_send_and_expect` (`'A'`→`'A'` и hex `5A`→`5a`, `matched: true`)
+- [x] `uart_send_and_expect` (сессия 4: `'A'`→`'A'`; сессия 6: 16 байт с
+  `paced=true` → полный echo, без `paced` → искажения)
