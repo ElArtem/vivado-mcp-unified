@@ -14,6 +14,16 @@ set_property IOSTANDARD LVCMOS33 [get_ports clk]
 set_property PACKAGE_PIN L18 [get_ports rst_n]
 set_property IOSTANDARD LVCMOS33 [get_ports rst_n]
 
+##################### UART loopback mirror (chapter 9 pins) #####################
+## rs232_rx / rs232_tx belong to the uart_loop mirror instantiated in fifo_test.
+## Added so the design has a real external OUTPUT port (rs232_tx) for MCP tools
+## that need output ports. Pins per A7-LITE chapter 9: rx=U2, tx=V2.
+set_property PACKAGE_PIN U2 [get_ports rs232_rx]
+set_property IOSTANDARD LVCMOS33 [get_ports rs232_rx]
+
+set_property PACKAGE_PIN V2 [get_ports rs232_tx]
+set_property IOSTANDARD LVCMOS33 [get_ports rs232_tx]
+
 ##################### Тайминг-констрейн входного клока #####################
 ## Входной clk = 50 МГц (период 20 нс). Обязательно объявить явно —
 ## иначе Vivado выдаст critical warning "clock not found" при синтезе/бит-стриме

@@ -1,7 +1,8 @@
 # vivado-mcp-unified — контекст проекта
 
-Единый MCP-сервер для AMD/Xilinx Vivado: 94 инструмента, объединяющих сильные
-стороны четырёх открытых Vivado-MCP (план и обоснование — `../plan.md`).
+Единый MCP-сервер для AMD/Xilinx Vivado: 100 инструментов, объединяющих
+сильные стороны четырёх открытых Vivado-MCP (план и обоснование —
+`../plan.md`).
 Разработка ведётся поэтапно (этапы 0–5 завершены, этап 6 «полировка» — в
 работе); отчёты пользователю — на русском, код/комментарии/описания тулов —
 на английском.
@@ -17,6 +18,8 @@ Python MCP server (FastMCP)  — src/vivado_mcp_unified/
    │        ▼
    │   TCL-плагин ВНУТРИ Vivado — src/vivado_mcp_unified/tcl/
    │   (модульный: server/ + handlers/*.tcl, hot-reload, push-события)
+   ├── SerialManager: именованные UART-подключения (pyserial), НЕЗАВИСИМО
+   │        от SessionManager/Vivado — src/vivado_mcp_unified/serial/
    └── Offline-слой analysis/ — парсеры отчётов/логов БЕЗ Vivado
 ```
 
@@ -43,8 +46,9 @@ Python MCP server (FastMCP)  — src/vivado_mcp_unified/
 | `src/vivado_mcp_unified/server.py` | Сборка FastMCP, регистрация всех групп тулов, INSTRUCTIONS |
 | `src/vivado_mcp_unified/config.py` | env (префикс `VMCPU_`), таймауты команд, fingerprint |
 | `src/vivado_mcp_unified/session/` | SessionManager, spawn/attach, installer (`Vivado_init.tcl`) |
+| `src/vivado_mcp_unified/serial/` | SerialManager: именованные UART-подключения (pyserial), независимо от Vivado |
 | `src/vivado_mcp_unified/transport/` | NDJSON TCP-клиент (порт из vivado-mcp-server, MIT) |
-| `src/vivado_mcp_unified/tools/` | Python-обёртки: session, project, flow, report, netlist, sim, diag, xdc, offline, constraint, hardware |
+| `src/vivado_mcp_unified/tools/` | Python-обёртки: session, project, flow, report, netlist, sim, diag, xdc, offline, constraint, hardware, uart |
 | `src/vivado_mcp_unified/analysis/` | 18 offline-модулей (порт mapleleaves, MIT): парсеры xpr/bit/ltx/xci/отчётов, warning-классификация, xdc lint/fix, suggestion engine |
 | `src/vivado_mcp_unified/tcl/` | TCL-плагин: `vivado_server.tcl` (bootstrap), `server/` (core/dispatcher/protocol), `handlers/*.tcl`, `lib/json.tcl` |
 | `tests/` | 461 pytest (390 — портированные донорские parser-тесты в `tests/analysis/` + fixtures) |
@@ -76,8 +80,10 @@ Python MCP server (FastMCP)  — src/vivado_mcp_unified/
    дети сервера, зачищаются при shutdown.
 4. Описания тулов пишутся «для LLM без контекста»: что делает, когда звать,
    какие следующие шаги; ответы дополняются `hint`.
-5. Тул-бюджет ~94 — новые тулы добавлять только со схлопыванием
-   (пример: list_hw_axis → get_hw_info, set_ila_trigger → arm_ila).
+5. Тул-бюджет ~100 — новые тулы добавлять только со схлопыванием
+   (пример: list_hw_axis → get_hw_info, set_ila_trigger → arm_ila; UART
+   добавлен сразу как 6 схлопнутых тулов, включая композитный
+   uart_send_and_expect вместо отдельных write+read+match).
 
 ## Известные грабли (проверено живьём)
 
@@ -106,6 +112,17 @@ Python MCP server (FastMCP)  — src/vivado_mcp_unified/
   `simulate.log`.
 - В constraint-тулах `from_`/`to`/`through` — простые имена/паттерны;
   значения НЕ проходят Tcl-подстановку, `[get_clocks ...]` не работает.
+- **USB-UART без udev-правила недоступен обычному пользователю**: свежий
+  `/dev/ttyUSB*` часто `crw------- root root` (нет тега `uaccess`). Фикс —
+  udev-правило `TAG+="uaccess"` по VID:PID (см. `/etc/udev/rules.d/
+  60-vivado-mcp-uart.rules`), `udevadm control --reload-rules && udevadm
+  trigger` — без переподключения кабеля. `uart_open` иначе падает с
+  `PermissionError`.
+- **`tests/09_UART` echo-петля не держит пакетную запись**: `uart_tx` хранит
+  только 1 отложенный байт (`send_pending`, не FIFO) — `uart_write` пачкой
+  через pyserial (байты уходят почти мгновенно, передача одного байта на
+  38400 бод ~260 мкс) теряет/бьёт байты. Одиночные `uart_write`/
+  `uart_send_and_expect` по байту — 1:1, надёжно (проверено живьём).
 
 ## Доноры и лицензии
 
@@ -117,6 +134,9 @@ Python MCP server (FastMCP)  — src/vivado_mcp_unified/
 ## Статус и что дальше
 
 Этапы 0–5 ✅ (детали и даты — `../plan.md`). Хронология live-верификации —
-`TESTS.md`. Не проверено живьём: VIO- и JTAG-to-AXI-тулы (нет таких ядер в
-тестовых дизайнах), GUI-просмотр волн симуляции. Этап 6: ревизия description,
-агентский сценарий, README eng, CI.
+`TESTS.md`. Не проверено живьём: `get_vio`/`set_vio`/`axi_read`/`axi_write`
+(ядра есть в дизайне главы 13, но чтение/запись пока не вызывались),
+GUI-просмотр волн симуляции. UART-группа (`uart_tools.py`, 6 тулов) добавлена
+сверх исходного плана — юнит-тесты на `loop://` и живая проверка на реальном
+USB-UART кабеле (CH340) пройдены полностью (см. TOOLS_TESTING_PROGRESS.md,
+TESTS.md). Этап 6: ревизия description, агентский сценарий, README eng, CI.

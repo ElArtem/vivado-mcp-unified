@@ -5,7 +5,7 @@ management (project_tools), synth/impl/bitstream flow (flow_tools), reports
 (report_tools), netlist queries (netlist_tools), xsim simulation (sim_tools),
 diagnostics (diag_tools), XDC lint/fix (xdc_tools), offline parsers
 (offline_tools), timing constraints (constraint_tools), JTAG/ILA/VIO/AXI
-hardware access (hardware_tools).
+hardware access (hardware_tools), UART over pyserial (uart_tools).
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ import sys
 from mcp.server.fastmcp import FastMCP
 
 from . import config
+from .serial.manager import SerialManager
 from .session.manager import SessionManager
 from .tools import (
     constraint_tools,
@@ -28,6 +29,7 @@ from .tools import (
     report_tools,
     session_tools,
     sim_tools,
+    uart_tools,
     xdc_tools,
 )
 
@@ -52,6 +54,9 @@ Vivado MCP server. Workflow:
    design; persist with write_xdc, then re-run the flow.
    Hardware: connect_hw -> program_device; ILA capture: arm_ila (with trigger)
    -> wait_ila -> read_ila_data; VIO: get_vio/set_vio; AXI: axi_read/axi_write.
+   UART (independent of Vivado, a separate USB-UART cable, no start_session
+   needed): list_serial_ports -> uart_open -> uart_write/uart_read (or
+   uart_send_and_expect for one write+response round trip) -> uart_close.
 4. Prefer dedicated tools over run_tcl; run_tcl is the escape hatch for the rest.
 5. session_status diagnoses a stuck/dead session; stop_session cleans up.
 Spawned Vivado processes are children of this server; attach mode never owns
@@ -59,13 +64,14 @@ the user's Vivado.
 """
 
 
-def build_server() -> tuple[FastMCP, SessionManager]:
+def build_server() -> tuple[FastMCP, SessionManager, SerialManager]:
     logging.basicConfig(
         level=config.LOG_LEVEL,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
         stream=sys.stderr,  # stdout belongs to the MCP stdio transport
     )
     manager = SessionManager()
+    serial_manager = SerialManager()
     mcp = FastMCP("vivado-mcp-unified", instructions=INSTRUCTIONS)
     session_tools.register(mcp, manager)
     project_tools.register(mcp, manager)
@@ -78,18 +84,23 @@ def build_server() -> tuple[FastMCP, SessionManager]:
     offline_tools.register(mcp, manager)
     constraint_tools.register(mcp, manager)
     hardware_tools.register(mcp, manager)
-    return mcp, manager
+    uart_tools.register(mcp, serial_manager)
+    return mcp, manager, serial_manager
 
 
 def serve() -> None:
-    mcp, manager = build_server()
+    mcp, manager, serial_manager = build_server()
     try:
         mcp.run(transport="stdio")
     finally:
-        # Best-effort teardown of spawned Vivados on server exit.
+        # Best-effort teardown of spawned Vivados / open UART ports on exit.
         import asyncio
 
         try:
             asyncio.run(manager.shutdown())
         except Exception:  # noqa: BLE001
             log.exception("shutdown cleanup failed")
+        try:
+            asyncio.run(serial_manager.shutdown())
+        except Exception:  # noqa: BLE001
+            log.exception("uart shutdown cleanup failed")

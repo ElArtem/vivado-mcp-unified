@@ -14,6 +14,7 @@ keywords = ["mcp", "vivado", "xilinx", "amd", "fpga", "tcl", "model-context-prot
 dependencies = [
     "mcp>=1.0",
     "anyio>=4.2",
+    "pyserial>=3.5",
 ]
 
 [project.optional-dependencies]

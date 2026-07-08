@@ -122,6 +122,14 @@ JTAG-to-AXI мастера), `program_device` (.bit + опционально .lt
 `wait_ila`, `read_ila_data` (CSV/VCD), `get_vio`, `set_vio`,
 `axi_read`, `axi_write`.
 
+**Hardware / UART** (отдельный USB-UART кабель, `pyserial`; не требует
+`hw_server`/JTAG и не требует `start_session`): `list_serial_ports`,
+`uart_open`/`uart_close` (именованные подключения с «текущим» по умолчанию —
+как Vivado-сессии), `uart_write`/`uart_read` (`encoding`: `text`/`hex`),
+`uart_send_and_expect` (запись + чтение до совпадения подстроки или таймаута
+— один вызов для типового запрос-ответ сценария, например AT-команды или
+echo-петля).
+
 Дальше по плану: полировка (ревизия description, агентский сценарий,
 README eng, CI).
 
@@ -135,6 +143,9 @@ README eng, CI).
 | `VMCPU_VIVADO` | — | Явный путь к `vivado` (минуя discovery) |
 | `VMCPU_HOME` | `~/.vivado-mcp-unified` | Каталог состояния (плагин, логи сессий) |
 | `VMCPU_LOGLEVEL` | `INFO` | Уровень логов Python-стороны |
+| `VMCPU_UART_BAUD` | `115200` | Дефолтный baudrate для `uart_open` |
+| `VMCPU_UART_TIMEOUT` | `1.0` | Дефолтный таймаут чтения UART, сек |
+| `VMCPU_UART_MAX_READ` | `65536` | Максимум байт за один `uart_read`/`uart_send_and_expect` |
 
 ## Разработка
 

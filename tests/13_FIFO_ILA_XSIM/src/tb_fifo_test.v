@@ -5,9 +5,14 @@ module tb_fifo_test();
 reg clk;
 reg rst_n;
 
+// rs232_rx idle-high (UART line at rest); rs232_tx left open — the UART
+// loopback mirror is exercised on hardware, the self-check below only cares
+// about the FIFO datapath.
 fifo_test fifo_test(
     .clk (clk),
-    .rst_n(rst_n)
+    .rst_n(rst_n),
+    .rs232_rx(1'b1),
+    .rs232_tx()
 );
 
 // 50 MHz input clock

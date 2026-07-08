@@ -8,6 +8,9 @@ Environment variables:
     VMCPU_LOGLEVEL          Python-side log level (default INFO)
     VMCPU_VIVADO            explicit path to the vivado executable (skips discovery)
     VMCPU_HOME              state directory (default ~/.vivado-mcp-unified)
+    VMCPU_UART_BAUD         default UART baudrate (default 115200)
+    VMCPU_UART_TIMEOUT      default UART read timeout, seconds (default 1.0)
+    VMCPU_UART_MAX_READ     max bytes returned by a single uart_read (default 65536)
 
 The TCL plugin itself reads VMCP_PORT / VMCP_HOST / VMCP_LOGFILE / VMCP_LOGLEVEL;
 those are set per spawned child process by the session layer.
@@ -24,6 +27,13 @@ BASE_PORT: int = int(os.environ.get("VMCPU_BASE_PORT", "7654"))
 PORT_POOL_SIZE: int = int(os.environ.get("VMCPU_PORT_POOL_SIZE", "10"))
 LOG_LEVEL: str = os.environ.get("VMCPU_LOGLEVEL", "INFO").upper()
 VIVADO_OVERRIDE: str = os.environ.get("VMCPU_VIVADO", "")
+
+# -----------------------------------------------------------------------------
+# UART (pyserial layer, independent from Vivado sessions)
+# -----------------------------------------------------------------------------
+UART_DEFAULT_BAUD: int = int(os.environ.get("VMCPU_UART_BAUD", "115200"))
+UART_DEFAULT_TIMEOUT: float = float(os.environ.get("VMCPU_UART_TIMEOUT", "1.0"))
+UART_MAX_READ_BYTES: int = int(os.environ.get("VMCPU_UART_MAX_READ", "65536"))
 
 
 def port_pool() -> list[int]:

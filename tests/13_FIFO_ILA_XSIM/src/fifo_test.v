@@ -2,11 +2,18 @@
 // Plus a VIO core (runtime monitor/control) and a JTAG-to-AXI master driving a
 // BRAM (block design) — added purely as a live-test target for the MCP
 // get_vio/set_vio and axi_read/axi_write tools. None of these debug cores add
-// external ports: the top still has exactly two, clk and rst_n.
+// external ports on their own.
 // Board: A7-LITE, xc7a100tfgg484-2.
+//
+// rs232_rx/rs232_tx belong to a UART loopback mirror (ported from
+// tests/09_UART) added on purpose so the top level exposes a real external
+// OUTPUT port (rs232_tx) — needed to exercise MCP tools that require output
+// ports (set_output_delay, verify_io_placement, get_io_report, ...).
 module fifo_test(
-    input clk ,
-    input rst_n
+    input  clk ,
+    input  rst_n,
+    input  rs232_rx,
+    output rs232_tx
 );
 localparam CNT_MAX = 200-1;
 wire  locked;
@@ -122,5 +129,20 @@ vio_fifo vio_fifo (
 axi_bram_bd_wrapper inst_axi_bram (
     .clock(wr_clk),
     .resetn(rst_n)
+);
+
+// UART loopback mirror. Clocked from wr_clk (a PLL output, 100 MHz) rather
+// than the raw top clk: the top clk must feed the PLL CLKIN1 directly (ZHOLD
+// compensation, DRC REQP-1712) and adding fabric fanout on it breaks that.
+// Its only purpose is to give the top level a genuine external output
+// (rs232_tx) plus an input (rs232_rx).
+uart_loop #(
+    .SYS_FRENCY (100_000_000),
+    .BAUD_FRENCY(38400)
+) inst_uart_loop (
+    .clk     (wr_clk),
+    .rst_n   (rst_n),
+    .rs232_rx(rs232_rx),
+    .rs232_tx(rs232_tx)
 );
 endmodule
