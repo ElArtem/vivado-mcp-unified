@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ..session.manager import SessionManager
-from .common import ok, tool_errors
+from .common import fail, ok, tool_errors
 
 
 def register(mcp, manager: SessionManager) -> None:
@@ -61,7 +61,7 @@ def register(mcp, manager: SessionManager) -> None:
         """Close the currently open project. The Vivado session stays alive.
 
         Unsaved changes are not saved automatically; if in doubt, first
-        run_tcl `save_project_as` or write_checkpoint.
+        run_tcl `save_project_as` or manage_checkpoints(action='write').
         """
         session = manager.get(session_id)
         return ok(await session.send_command("close_project", {}))
@@ -139,25 +139,103 @@ def register(mcp, manager: SessionManager) -> None:
 
     @mcp.tool()
     @tool_errors
-    async def write_checkpoint(path: str, session_id: str | None = None) -> str:
-        """Save the current design state to a .dcp checkpoint file (overwrites).
+    async def manage_checkpoints(
+        action: str,
+        path: str | None = None,
+        run: str | None = None,
+        scope: str = "incremental",
+        dry_run: bool = False,
+        session_id: str | None = None,
+    ) -> str:
+        """List, clean, write, or open Vivado design checkpoints (.dcp).
 
-        Requires an open design (after open_run / synthesis). Use before risky
-        experiments so the state can be restored with open_checkpoint.
+        Combines the old write_checkpoint / open_checkpoint tools with
+        offline DCP hygiene so you do not need run_tcl for checkpoint work.
+
+        Offline (no session):
+          list  — scan a project for .dcp files and IncrementalCheckpoint refs
+                  in the .xpr (missing refs are the usual post-copy failure).
+          clean — delete DCP files and strip incremental refs from the .xpr.
+                  scope: 'incremental' (default, utils_1 imports + xpr attrs),
+                  'runs' (.runs / .gen), 'all'. dry_run=true previews deletes.
+
+        Session (needs Vivado):
+          write    — write the in-memory design to path (.dcp, overwrites).
+                     Pass run='synth_1' to open_run first, then write.
+          open     — open a standalone .dcp (not a project; runs unavailable).
+          open_run — load synth_1 / impl_1 into memory for reports/netlist.
+          close    — close_design.
+          current  — current_design name / top / part, or open=false.
+
+        After copy/move, if synth fails on a missing DCP: list, then clean,
+        then reset_run + run_synthesis. Prefer this over run_tcl.
         """
-        session = manager.get(session_id)
-        return ok(await session.send_command("write_checkpoint", {"path": path}))
+        act = (action or "").strip().lower()
+        offline = {"list", "clean"}
+        session_acts = {"write", "open", "open_run", "close", "current"}
+        if act not in offline | session_acts:
+            return fail(
+                "INVALID_PARAMS",
+                f"Unknown action {action!r}. Use list, clean, write, open, "
+                "open_run, close, or current.",
+            )
+        if act in offline:
+            if not path:
+                return fail("INVALID_PARAMS", f"{act} requires path to a .xpr or project directory")
+            from ..analysis.checkpoints import CheckpointError, clean_checkpoints, list_checkpoints
+            from ..analysis.project_files import ProjectFilesError
+            try:
+                if act == "list":
+                    data = list_checkpoints(path)
+                    missing = data.get("missing_count") or 0
+                    hint = None
+                    if missing:
+                        hint = (
+                            f"{missing} IncrementalCheckpoint ref(s) are missing on disk. "
+                            "That typically breaks the next synth after copy/move. "
+                            "manage_checkpoints(action='clean') strips them."
+                        )
+                    elif not data.get("file_count"):
+                        hint = "No .dcp files found. Synthesize or write a checkpoint first."
+                    return ok(data, hint)
+                data = clean_checkpoints(path, scope=scope, dry_run=dry_run)
+                hint = data.pop("hint", None)
+                if dry_run:
+                    hint = (hint or "dry_run=true: nothing was deleted.") + (
+                        " Re-run with dry_run=false to apply."
+                    )
+                elif data.get("deleted_count") or data.get("xpr_stripped"):
+                    hint = hint or (
+                        "Incremental DCP refs cleaned. Next: reset_run + run_synthesis "
+                        "if the runs still claim Complete."
+                    )
+                return ok(data, hint)
+            except (CheckpointError, ProjectFilesError) as exc:
+                return fail(exc.code, str(exc), hint=exc.hint)
 
-    @mcp.tool()
-    @tool_errors
-    async def open_checkpoint(path: str, session_id: str | None = None) -> str:
-        """Open a .dcp design checkpoint (standalone, outside project flow).
-
-        After this, report and netlist tools operate on the checkpoint design.
-        Note: this is not the same as opening a project; runs are unavailable.
-        """
         session = manager.get(session_id)
-        return ok(await session.send_command("open_checkpoint", {"path": path}))
+        if act == "write":
+            if not path:
+                return fail("INVALID_PARAMS", "write requires path (destination .dcp)")
+            if run:
+                await session.send_command("open_run", {"run": run})
+            data = await session.send_command("write_checkpoint", {"path": path})
+            return ok(data, hint="Restore later with manage_checkpoints(action='open', path=...)")
+        if act == "open":
+            if not path:
+                return fail("INVALID_PARAMS", "open requires path to a .dcp file")
+            data = await session.send_command("open_checkpoint", {"path": path})
+            return ok(data, hint="Report/netlist tools now use this checkpoint. Runs are unavailable.")
+        if act == "open_run":
+            data = await session.send_command("open_run", {"run": run or "synth_1"})
+            return ok(data, hint="Design is in memory. get_timing_summary / get_utilization / constraint tools next.")
+        if act == "close":
+            data = await session.send_command("close_design", {})
+            return ok(data)
+        data = await session.send_command("current_design", {})
+        if not data.get("open"):
+            return ok(data, hint="No design in memory. open_run or open a .dcp first.")
+        return ok(data)
 
     @mcp.tool()
     @tool_errors

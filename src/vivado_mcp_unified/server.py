@@ -49,7 +49,9 @@ Vivado MCP server. Workflow:
    get_critical_warnings; negative slack -> analyze_timing_failure; before
    bitstream/flash -> check_bitstream_readiness; XDC -> xdc_lint/xdc_auto_fix.
    Offline (no session): parse_xpr/parse_bit_header/parse_ltx/parse_report_file,
-   compare_xci, verilog_compile_check.
+   compare_xci, verilog_compile_check, manage_project_files (copy/move/rename).
+   Checkpoints: manage_checkpoints — list/clean offline; write/open/open_run/close
+   with a session (prefer this over run_tcl for DCP work).
    Constraints (create_clock, set_false_path, ...) act on the open in-memory
    design; persist with write_xdc, then re-run the flow.
    Hardware: connect_hw -> program_device; ILA capture: arm_ila (with trigger)

@@ -5,6 +5,9 @@
 #   - create_project    create a new .xpr project
 #   - add_sources       add HDL/sim source files to a fileset
 #   - open_checkpoint   open a .dcp design checkpoint
+#   - open_run          load a completed synth/impl run into memory
+#   - close_design      close the in-memory design (project stays open)
+#   - current_design    snapshot of the in-memory design
 # ==============================================================================
 
 namespace eval ::vmcp::handlers::project_ext {}
@@ -148,8 +151,8 @@ proc ::vmcp::handlers::project_ext::open_checkpoint {client_id req_id params} {
     }
     set part ""
     set top  ""
-    catch { set part [get_property PART [current_design]] }
-    catch { set top  [get_property TOP  [current_design]] }
+    catch { set part [::get_property PART [::current_design]] }
+    catch { set top  [::get_property TOP  [::current_design]] }
     ::vmcp::protocol::send_result $client_id $req_id \
         [::vmcp::json::obj [list \
             path   $path \
@@ -160,8 +163,96 @@ proc ::vmcp::handlers::project_ext::open_checkpoint {client_id req_id params} {
 }
 
 # ------------------------------------------------------------------------------
+# open_run — load a completed synth/impl run into memory (replaces run_tcl open_run)
+# params:
+#   run (string, optional, default synth_1)
+# ------------------------------------------------------------------------------
+proc ::vmcp::handlers::project_ext::open_run {client_id req_id params} {
+    if {[catch {::current_project} cp]} {
+        ::vmcp::protocol::send_error $client_id $req_id \
+            "NO_PROJECT" "No open project"
+        return
+    }
+    set run "synth_1"
+    if {[dict exists $params run] && [dict get $params run] ne ""} {
+        set run [dict get $params run]
+    }
+    if {[::get_runs -quiet $run] eq ""} {
+        ::vmcp::protocol::send_error $client_id $req_id \
+            "RUN_NOT_FOUND" "Run '$run' does not exist"
+        return
+    }
+    if {![catch {::current_design} cd] && $cd ne ""} {
+        catch {::close_design}
+    }
+    if {[catch {::open_run $run} err opts]} {
+        ::vmcp::protocol::send_error $client_id $req_id \
+            "VIVADO_ERROR" "open_run failed: $err" \
+            [dict get $opts -errorinfo]
+        return
+    }
+    set part ""
+    set top  ""
+    catch { set part [::get_property PART [::current_design]] }
+    catch { set top  [::get_property TOP  [::current_design]] }
+    ::vmcp::protocol::send_result $client_id $req_id \
+        [::vmcp::json::obj [list \
+            run    $run \
+            opened [::vmcp::json::bool 1] \
+            part   $part \
+            top    $top]]
+    return ok
+}
+
+# ------------------------------------------------------------------------------
+# close_design — close the in-memory design (project stays open)
+# ------------------------------------------------------------------------------
+proc ::vmcp::handlers::project_ext::close_design {client_id req_id params} {
+    if {[catch {::current_design} cd] || $cd eq ""} {
+        ::vmcp::protocol::send_error $client_id $req_id \
+            "NO_DESIGN" "No design is open"
+        return
+    }
+    if {[catch {::close_design} err opts]} {
+        ::vmcp::protocol::send_error $client_id $req_id \
+            "VIVADO_ERROR" "close_design failed: $err" \
+            [dict get $opts -errorinfo]
+        return
+    }
+    ::vmcp::protocol::send_result $client_id $req_id \
+        [::vmcp::json::obj [list closed [::vmcp::json::bool 1]]]
+    return ok
+}
+
+# ------------------------------------------------------------------------------
+# current_design — snapshot of the in-memory design, or open=false
+# ------------------------------------------------------------------------------
+proc ::vmcp::handlers::project_ext::current_design {client_id req_id params} {
+    # Vivado 2025.x returns "" rather than erroring when no design is open.
+    if {[catch {::current_design} cd] || $cd eq ""} {
+        ::vmcp::protocol::send_result $client_id $req_id \
+            [::vmcp::json::obj [list open [::vmcp::json::bool 0]]]
+        return ok
+    }
+    set part ""
+    set top  ""
+    catch { set part [::get_property PART [::current_design]] }
+    catch { set top  [::get_property TOP  [::current_design]] }
+    ::vmcp::protocol::send_result $client_id $req_id \
+        [::vmcp::json::obj [list \
+            open [::vmcp::json::bool 1] \
+            name $cd \
+            part $part \
+            top  $top]]
+    return ok
+}
+
+# ------------------------------------------------------------------------------
 # Registration.
 # ------------------------------------------------------------------------------
 ::vmcp::dispatcher::register create_project   ::vmcp::handlers::project_ext::create
 ::vmcp::dispatcher::register add_sources      ::vmcp::handlers::project_ext::add_sources
 ::vmcp::dispatcher::register open_checkpoint  ::vmcp::handlers::project_ext::open_checkpoint
+::vmcp::dispatcher::register open_run         ::vmcp::handlers::project_ext::open_run
+::vmcp::dispatcher::register close_design     ::vmcp::handlers::project_ext::close_design
+::vmcp::dispatcher::register current_design   ::vmcp::handlers::project_ext::current_design

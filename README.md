@@ -1,49 +1,99 @@
 # vivado-mcp-unified
 
-Единый MCP-сервер для AMD/Xilinx Vivado. Объединяет сильные стороны четырёх
-открытых Vivado-MCP (см. `../plan.md`): транспорт через TCL-плагин внутри
-Vivado, менеджер сессий с тремя режимами подключения, инструменты с фокусом
-на структурированных ответах для LLM.
+Unified [Model Context Protocol (MCP)](https://modelcontextprotocol.io) server for AMD/Xilinx Vivado — tools for LLM-driven FPGA design, verification, and debug.
 
-## Архитектура
+Connect Cursor, Claude Code, or any MCP client over stdio; control Vivado through a TCP TCL plugin loaded inside a live Vivado process, with structured responses sized for agent context windows.
+
+## Credits and lineage
+
+This project is a **consolidation and rewrite**, not a fork of a single upstream repo. It merges the strongest ideas (and selected code) from four open-source Vivado MCP servers that were evaluated side by side during development. The local comparison notes live under `FPGA/MCPs/` (gitignored workspace dump, not shipped with the package).
+
+| Upstream project | Repository | License | What we took |
+|---|---|---|---|
+| **vivado-mcp-server** | [newtonsart/vivado-mcp-server](https://github.com/newtonsart/vivado-mcp-server) | MIT | **Primary transport foundation**: modular TCL plugin (`src/vivado_mcp_unified/tcl/`), NDJSON-over-TCP protocol, Python `transport/` client, project/flow/report/netlist handlers, timing **constraints** tools, **JTAG / ILA / VIO / AXI** hardware tools, async run polling with push events, plugin hot-reload |
+| **vivado-mcp** | [mapleleavessssssss-wq/vivado-mcp](https://github.com/mapleleavessssssss-wq/vivado-mcp) | Apache-2.0 | **SessionManager** design (attach / spawn-gui / spawn-headless, named sessions, port probing with token handshake), entire offline **`analysis/`** layer (18 modules: XPR/bit/LTX/XCI/report parsers, XDC lint/auto-fix, warning classification, suggestion engine), diagnostic tools (`get_critical_warnings`, `check_bitstream_readiness`, `get_next_suggestion`, …), large-report spilling to disk |
+| **vivado_mcp** | [coreyhahn/vivado_mcp](https://github.com/coreyhahn/vivado_mcp) | MIT | **xsim simulation** tool surface (14 tools), paginated report reading (`read_report_section`), structured timing-path parsing patterns, session health-check ideas — reimplemented on top of the TCL plugin instead of pexpect |
+| **mcp-for-vivado** | [lzw12123/mcp-for-vivado](https://github.com/lzw12123/mcp-for-vivado) | *(no license file in upstream)* | **Ideas only** (no code ported): Vivado install discovery, workflow event stream concepts, confirmation gates for destructive steps. Its Windows-first workflow orchestration layer was intentionally **not** merged |
+
+**Original to vivado-mcp-unified:** unified SessionManager wiring, response envelope (`{ok, data, hint}`), context budget enforcement (~10 KB inline cap), plugin fingerprint/version checks, UART tools over pyserial (6 tools), bug fixes found during live Vivado 2025.x testing, and the single-server tool curation (a packed surface vs. 500+ thin Tcl wrappers elsewhere).
+
+If you use or redistribute the `analysis/` package, retain the Apache-2.0 attribution for the mapleleaves-derived modules. See [NOTICES.md](NOTICES.md).
+
+## Features
+
+- **Three session modes**: attach to an open Vivado GUI, spawn a visible GUI, or spawn a headless batch session
+- **Live Vivado control** via an in-process TCL plugin (no pexpect prompt parsing)
+- **Async long runs**: synthesis / implementation / bitstream start immediately; poll with `get_run_status` / `wait_on_run`
+- **Context-safe reports**: large output goes to `~/.vivado-mcp-unified/reports/`; read slices with `read_report_section`
+- **Offline analysis**: parse `.xpr`, bitstream headers, ILA `.ltx`, saved reports — no Vivado required
+- **Hardware debug**: program FPGA, arm/wait/read ILA, drive VIO, JTAG-to-AXI peek/poke
+- **UART bridge**: named USB-serial connections independent of Vivado (AT commands, firmware bring-up)
+- **491 pytest tests** including 390+ ported parser fixtures
+
+## Architecture
 
 ```
-LLM (stdio MCP)
+LLM client (stdio MCP)
    │
 Python MCP server (FastMCP)
    ├── SessionManager ── attach / spawn-gui / spawn-headless
-   │        │ TCP, NDJSON (localhost)
+   │        │ NDJSON over TCP (localhost, port pool 7654..7663)
    │        ▼
-   │   TCL-плагин внутри Vivado (модульный, hot-reload, push-события)
-   └── Offline-слой (планируется): парсеры отчётов без Vivado
+   │   TCL plugin inside Vivado (modular handlers, hot-reload, push events)
+   ├── SerialManager ── named UART connections (pyserial), independent of Vivado
+   └── analysis/ ── offline report & project parsers (no Vivado)
 ```
 
-Режимы подключения:
+### Session modes
 
-| Режим | Что происходит |
+| Mode | Behavior |
 |---|---|
-| `attach` | Подключение к уже запущенному Vivado (плагин автозагружается через `Vivado_init.tcl` после `vivado-mcp-unified install`) |
-| `gui` | MCP сам запускает `vivado -mode gui` — видно, что делает агент |
-| `headless` | `vivado -mode batch` + keepalive — полностью автоматический режим |
+| `attach` | Connect to Vivado already running; plugin auto-loads via `Vivado_init.tcl` after `vivado-mcp-unified install` |
+| `gui` | MCP spawns `vivado -mode gui` — you can watch what the agent does |
+| `headless` | MCP spawns `vivado -mode batch` + keepalive — fully unattended / CI-friendly |
 
-## Установка
+## Requirements
+
+- Python **3.10+**
+- AMD/Xilinx **Vivado** (tested with 2025.2; 2023.2+ expected to work)
+- MCP client: [Cursor](https://cursor.com), Claude Code, Claude Desktop, etc.
+- Optional: **iverilog** or **verilator** for `verilog_compile_check`
+- Optional: USB-UART cable + **pyserial** (included) for UART tools
+
+## Installation
 
 ```bash
-uv venv && uv pip install -e .
-# для attach-режима (один раз):
+git clone <repository-url>
+cd vivado-mcp-unified
+
+python -m venv .venv
+# Linux / macOS:
+.venv/bin/pip install -e .
+# Windows:
+.venv\Scripts\pip install -e .
+
+# One-time: register the TCL plugin for attach mode
 vivado-mcp-unified install
-# диагностика окружения:
+
+# Sanity check
 vivado-mcp-unified doctor
 ```
 
-Конфиг MCP-клиента (Cursor / Claude Code):
+With [uv](https://github.com/astral-sh/uv):
 
-Linux / macOS:
+```bash
+uv venv && uv pip install -e .
+vivado-mcp-unified install && vivado-mcp-unified doctor
+```
+
+### MCP client configuration
+
+**Linux / macOS** — add to Cursor/Claude MCP settings (`mcp.json`):
 
 ```json
 {
   "mcpServers": {
-    "vivado": {
+    "vivado-mcp-unified": {
       "command": "/path/to/vivado-mcp-unified/.venv/bin/vivado-mcp-unified",
       "args": ["serve"]
     }
@@ -51,12 +101,12 @@ Linux / macOS:
 }
 ```
 
-Windows (после `uv venv` / `python -m venv .venv`):
+**Windows**:
 
 ```json
 {
   "mcpServers": {
-    "vivado": {
+    "vivado-mcp-unified": {
       "command": "C:\\path\\to\\vivado-mcp-unified\\.venv\\Scripts\\vivado-mcp-unified.exe",
       "args": ["serve"]
     }
@@ -64,116 +114,121 @@ Windows (после `uv venv` / `python -m venv .venv`):
 }
 ```
 
-На Windows USB-UART виден как `COMx` (драйвер CH340 / CP210x / FTDI VCP). Правила udev не нужны. `connect_hw` без кабеля закономерно возвращает `NO_HW_TARGET` — для проверки MCP, синтеза и xsim плата не требуется.
+Optional: set `VMCPU_VIVADO` to the full path of `vivado` / `vivado.bat` if auto-discovery fails.
 
-## Инструменты (этапы 1–5)
+### Platform notes
 
-**Сессии и инфраструктура**: `start_session`, `stop_session`, `list_sessions`,
-`session_status`, `list_vivado_installs`, `get_recent_events`,
-`run_tcl` (escape hatch), `reload_plugin`, `get_version` (сверяет CRC32
-bundled / installed / загруженного в Vivado плагина — показывает, нужен ли
-`install` или перезапуск Vivado).
+- **Windows**: USB-UART appears as `COMx` (CH340 / CP210x / FTDI VCP). No udev rules needed. `connect_hw` without a cable returns `NO_HW_TARGET` — expected; board hardware is not required to verify MCP, synthesis, or xsim.
+- **Linux**: USB-UART may need a udev rule with `TAG+="uaccess"` for non-root access. JTAG uses Vivado Hardware Manager / `hw_server`, not serial.
 
-**Проект**: `open_project`, `create_project`, `close_project`,
-`get_project_info`, `add_sources`, `add_constraints`, `set_top`,
-`write_checkpoint`, `open_checkpoint`, `write_xdc`.
+## Quick start (agent workflow)
 
-**Flow / runs** (асинхронная модель: запуск возвращается сразу, статус —
-опросом): `run_synthesis`, `run_implementation`, `generate_bitstream`,
-`get_run_status`, `wait_on_run`, `reset_run`, `list_strategies`,
-`set_run_strategy`, `get_run_stats`.
+1. `start_session` — `attach` if Vivado is already open, else `gui` or `headless`
+2. `open_project` — path to `.xpr`
+3. `run_synthesis` → `wait_on_run` → `get_timing_summary`
+4. `run_implementation` → `wait_on_run` → `check_bitstream_readiness` → `generate_bitstream`
+5. Optional: `launch_simulation` → `run_simulation` → read `$display` tail from `simulate.log`
+6. Optional: `connect_hw` → `program_device` → `arm_ila` → `wait_ila` → `read_ila_data`
+7. `stop_session` — spawn sessions are terminated; attach sessions are left running
 
-**Отчёты**: `get_timing_summary`, `get_timing_paths`, `get_utilization`,
-`get_messages`; большие отчёты пишутся в файл (`~/.vivado-mcp-unified/reports/`)
-и читаются постранично через `read_report_section`: `get_drc`,
-`get_power_report`, `get_cdc_report`, `get_methodology_violations`,
-`get_io_report`, `get_fanout_report`.
+Every tool returns `{ok, data, hint}`; follow `hint` for the suggested next step.
 
-**Netlist**: `get_cells`, `get_nets`, `get_ports`, `get_clocks`,
-`get_design_hierarchy` — с пагинацией через `pattern`/`limit`.
+## Tools
 
-**Симуляция (xsim)**: `launch_simulation` (behavioral / post-synth /
-post-impl), `run_simulation` (время или `all`; возвращает хвост
-`simulate.log` с выводом `$display`), `step_simulation`,
-`restart_simulation`, `close_simulation`, `get_simulation_time`,
-`get_signal_value`, `get_signal_values`, `add_signals_to_wave`,
-`get_simulation_objects`, `get_scopes`, `set_simulation_top`,
-`add_breakpoint`, `remove_breakpoints`. Команды xsim синхронные —
-продвигайте время ограниченными шагами; `time='all'` только для
-testbench с `$finish`.
+### Session and infrastructure (9)
 
-**Диагностика**: `get_critical_warnings` (классификация ERROR/CW по
-message-ID с советами, снапшоты + diff через `compare_with_last`),
-`check_bitstream_readiness` (ворота READY/WARN/BLOCK перед прошивкой),
-`analyze_timing_failure` (паттерн каждого violating-пути: CDC /
-IO_UNREGISTERED / HIGH_FANOUT / LONG_COMBO + конкретный совет),
-`get_next_suggestion` (что делать дальше по состоянию проекта),
-`get_pre_commit_summary` (метрики для git commit body),
-`inspect_ip_params`, `get_ip_status`.
+`start_session`, `stop_session`, `list_sessions`, `session_status`, `list_vivado_installs`, `get_recent_events`, `run_tcl` (escape hatch), `reload_plugin`, `get_version` (CRC32 fingerprint of bundled / installed / loaded plugin)
 
-**XDC**: `xdc_lint` (статический анализ <1s: конфликты пинов, пропущенные
-IOSTANDARD, clock без периода; -dict и классический синтаксис),
-`xdc_auto_fix` (dry-run по умолчанию, .bak при записи),
-`verify_io_placement` (XDC vs report_io, GT-несовпадения = CRITICAL).
+### Project (9)
 
-**Офлайн (без Vivado)**: `parse_xpr`, `parse_bit_header` (part/дата/SHA256),
-`parse_ltx` (ILA-пробы), `parse_report_file` (timing/utilization/io из
-сохранённого отчёта), `compare_xci` (diff конфигураций IP),
-`verilog_compile_check` (iverilog/verilator за секунды вместо синтеза).
+`open_project`, `create_project`, `close_project`, `get_project_info`, `add_sources`, `add_constraints`, `set_top`, `manage_checkpoints` (list/clean offline; write/open/open_run/close with a session), `write_xdc`
 
-Офлайн-слой (`analysis/`, 18 модулей) портирован из
-[mapleleavessssssss/vivado-mcp](https://github.com/mapleleavessssssss) (MIT).
+### Flow / runs (9)
 
-**Constraints** (действуют на открытый in-memory дизайн; сохранение —
-`write_xdc` + повторный прогон flow): `create_clock`,
-`create_generated_clock`, `set_input_delay`, `set_output_delay`,
-`set_false_path`, `set_multicycle_path`, `set_clock_groups`,
-`report_exceptions`. В `from_`/`to`/`through` передаются простые
-имена/паттерны (`clk_a`, `sync0_reg*`) — Vivado сам резолвит их в объекты,
-обёртки `[get_clocks ...]` не нужны и не работают.
+Async model — launch returns immediately, poll status: `run_synthesis`, `run_implementation`, `generate_bitstream`, `get_run_status`, `wait_on_run`, `reset_run`, `list_strategies`, `set_run_strategy`, `get_run_stats`
 
-**Hardware / JTAG** (нужен hw_server; обычно `localhost:3121`):
-`connect_hw`, `disconnect_hw`, `get_hw_info` (устройства + ILA/VIO +
-JTAG-to-AXI мастера), `program_device` (.bit + опционально .ltx),
-`list_hw_probes`, `arm_ila` (опционально с триггером по одной пробе),
-`wait_ila`, `read_ila_data` (CSV/VCD), `get_vio`, `set_vio`,
-`axi_read`, `axi_write`.
+### Reports (11)
 
-**Hardware / UART** (отдельный USB-UART кабель, `pyserial`; не требует
-`hw_server`/JTAG и не требует `start_session`): `list_serial_ports`,
-`uart_open`/`uart_close` (именованные подключения с «текущим» по умолчанию —
-как Vivado-сессии), `uart_write`/`uart_read` (`encoding`: `text`/`hex`),
-`uart_send_and_expect` (запись + чтение до совпадения подстроки или таймаута
-— один вызов для типового запрос-ответ сценария, например AT-команды или
-echo-петля).
+`get_timing_summary`, `get_timing_paths`, `get_utilization`, `get_messages`, `read_report_section` (line range / regex on spilled files), `get_drc`, `get_power_report`, `get_cdc_report`, `get_methodology_violations`, `get_io_report`, `get_fanout_report`
 
-Дальше по плану: полировка (ревизия description, агентский сценарий,
-README eng, CI).
+Large reports are written under `~/.vivado-mcp-unified/reports/<session>/`.
 
-## Переменные окружения
+### Netlist (5)
 
-| Переменная | Default | Описание |
+`get_cells`, `get_nets`, `get_ports`, `get_clocks`, `get_design_hierarchy` — all support `pattern` / `limit` pagination
+
+### Simulation / xsim (14)
+
+`launch_simulation`, `run_simulation`, `step_simulation`, `restart_simulation`, `close_simulation`, `get_simulation_time`, `get_signal_value`, `get_signal_values`, `add_signals_to_wave`, `get_simulation_objects`, `get_scopes`, `set_simulation_top`, `add_breakpoint`, `remove_breakpoints`
+
+xsim commands are synchronous — advance time in bounded steps; use `time='all'` only for testbenches that call `$finish`. `$display` output is returned via the tail of `simulate.log`.
+
+### Diagnostics (7)
+
+`get_critical_warnings` (message-ID classification + advice, snapshot diff via `compare_with_last`), `check_bitstream_readiness`, `analyze_timing_failure` (CDC / IO_UNREGISTERED / HIGH_FANOUT / LONG_COMBO patterns), `get_next_suggestion`, `get_pre_commit_summary`, `inspect_ip_params`, `get_ip_status`
+
+### XDC (3)
+
+`xdc_lint` (static analysis: pin conflicts, missing IOSTANDARD, clocks without period), `xdc_auto_fix` (dry-run by default, `.bak` on write), `verify_io_placement` (XDC vs `report_io`)
+
+### Offline — no Vivado (7)
+
+`parse_xpr`, `parse_bit_header`, `parse_ltx`, `parse_report_file`, `compare_xci`, `verilog_compile_check`, `manage_project_files` (copy / move / rename; no delete)
+
+### Constraints (8)
+
+Applied to the open in-memory design; persist with `write_xdc` + re-run flow: `create_clock`, `create_generated_clock`, `set_input_delay`, `set_output_delay`, `set_false_path`, `set_multicycle_path`, `set_clock_groups`, `report_exceptions`
+
+`from_` / `to` / `through` accept simple names or patterns (`clk_a`, `sync0_reg*`) — not Tcl expressions; `[get_clocks ...]` does not work through these wrappers.
+
+### Hardware / JTAG (12)
+
+Requires `hw_server` (typically `localhost:3121`): `connect_hw`, `disconnect_hw`, `get_hw_info`, `program_device`, `list_hw_probes`, `arm_ila`, `wait_ila`, `read_ila_data`, `get_vio`, `set_vio`, `axi_read`, `axi_write`
+
+### Hardware / UART (6)
+
+Separate USB-UART cable via pyserial; no `hw_server` or Vivado session required: `list_serial_ports`, `uart_open`, `uart_close`, `uart_write`, `uart_read`, `uart_send_and_expect`
+
+## Environment variables
+
+| Variable | Default | Description |
 |---|---|---|
-| `VMCPU_HOST` | `127.0.0.1` | Хост TCP-подключения к плагину |
-| `VMCPU_BASE_PORT` | `7654` | Первый порт пула |
-| `VMCPU_PORT_POOL_SIZE` | `10` | Размер пула портов (probe/spawn) |
-| `VMCPU_VIVADO` | — | Явный путь к `vivado` (минуя discovery) |
-| `VMCPU_HOME` | `~/.vivado-mcp-unified` | Каталог состояния (плагин, логи сессий) |
-| `VMCPU_LOGLEVEL` | `INFO` | Уровень логов Python-стороны |
-| `VMCPU_UART_BAUD` | `115200` | Дефолтный baudrate для `uart_open` |
-| `VMCPU_UART_TIMEOUT` | `1.0` | Дефолтный таймаут чтения UART, сек |
-| `VMCPU_UART_MAX_READ` | `65536` | Максимум байт за один `uart_read`/`uart_send_and_expect` |
+| `VMCPU_HOST` | `127.0.0.1` | TCP host for the Vivado plugin |
+| `VMCPU_BASE_PORT` | `7654` | First port in the probe/spawn pool |
+| `VMCPU_PORT_POOL_SIZE` | `10` | Pool size (`7654..7663` by default) |
+| `VMCPU_VIVADO` | — | Explicit path to `vivado` / `vivado.bat` |
+| `VMCPU_HOME` | `~/.vivado-mcp-unified` | State dir (installed plugin, session logs, reports) |
+| `VMCPU_LOGLEVEL` | `INFO` | Python-side log level |
+| `VMCPU_UART_BAUD` | `115200` | Default baud for `uart_open` |
+| `VMCPU_UART_TIMEOUT` | `1.0` | Default UART read timeout (seconds) |
+| `VMCPU_UART_MAX_READ` | `65536` | Max bytes per `uart_read` / `uart_send_and_expect` |
 
-## Разработка
+## Development
 
 ```bash
-uv pip install -e '.[dev]'
+pip install -e '.[dev]'
+
 # Linux / macOS:
-.venv/bin/python -m pytest
+.venv/bin/python -m pytest -q
+.venv/bin/ruff check src tests
+
 # Windows:
-.venv\Scripts\python -m pytest
+.venv\Scripts\python -m pytest -q
+.venv\Scripts\ruff check src tests
 ```
 
-TCL-плагин: `src/vivado_mcp_unified/tcl/` (порт из
-[newtonsart/vivado-mcp-server](https://github.com/newtonsart/vivado-mcp-server), MIT).
-Транспортный слой (`transport/`) портирован оттуда же.
+After editing `tcl/`:
+
+```bash
+vivado-mcp-unified install    # copy plugin to ~/.vivado-mcp-unified/tcl/
+# In a live session, handler changes can also be hot-reloaded:
+# reload_plugin  (bootstrap/protocol changes still need a Vivado restart)
+```
+
+## License
+
+MIT License — see [LICENSE](LICENSE).
+
+Portions of `src/vivado_mcp_unified/analysis/` are derived from [mapleleavessssssss-wq/vivado-mcp](https://github.com/mapleleavessssssss-wq/vivado-mcp) (Apache-2.0). See [NOTICES.md](NOTICES.md).
+
+TCL plugin and Python transport are derived from [newtonsart/vivado-mcp-server](https://github.com/newtonsart/vivado-mcp-server) (MIT).

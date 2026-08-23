@@ -228,3 +228,17 @@ async def test_inspect_ip_params_parses_marker_output(env):
     assert resp["ok"] is True
     assert resp["data"]["vlnv"] == "xilinx.com:ip:xdma:4.1"
     assert resp["data"]["matched"] == 2  # GT_LOC (name) + 5.0_GT/s (value)
+
+
+async def test_manage_project_files_copy(env, tmp_path):
+    from tests.analysis.test_project_files import _make_project
+    mcp, _, _ = env
+    xpr = _make_project(tmp_path)
+    dest = tmp_path / "copied"
+    resp = await _call(mcp, "manage_project_files", {
+        "action": "copy", "source": str(xpr), "destination": str(dest),
+    })
+    assert resp["ok"] is True
+    assert Path(resp["data"]["xpr"]).is_file()
+    assert (dest / "demo.srcs" / "sources_1" / "new" / "top.v").is_file()
+    assert xpr.is_file()

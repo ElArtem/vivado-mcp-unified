@@ -110,6 +110,9 @@ COMMAND_TIMEOUTS: dict[str, float] = {
     "write_xdc": 120.0,
     "write_checkpoint": 600.0,
     "open_checkpoint": 600.0,
+    "open_run": 600.0,
+    "close_design": 60.0,
+    "current_design": 30.0,
     # Reports: slow path may open a design (open_run of a large impl).
     "get_timing_summary": 300.0,
     "get_timing_paths": 300.0,

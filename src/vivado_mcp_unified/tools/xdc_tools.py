@@ -144,7 +144,7 @@ def register(mcp, manager: SessionManager) -> None:
                 "NO_IO_DATA",
                 "report_io returned no port table.",
                 hint="Open an implemented design first: get_timing_summary or "
-                     "run_tcl('open_run impl_1'), then retry.")
+                     "manage_checkpoints(action='open_run', run='impl_1'), then retry.")
 
         verification = _verify_io(constraints, io_report)
         data = verification.to_dict()

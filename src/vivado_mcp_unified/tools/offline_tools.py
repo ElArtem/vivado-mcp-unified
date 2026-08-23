@@ -212,3 +212,58 @@ def register(mcp, manager) -> None:  # manager unused; uniform signature
         elif report.errors:
             hint = "Fix the errors above before run_synthesis."
         return ok(data, hint)
+
+    @mcp.tool()
+    @tool_errors
+    async def manage_project_files(
+        action: str,
+        source: str,
+        destination: str | None = None,
+        new_name: str | None = None,
+        include_generated: bool = True,
+        overwrite: bool = False,
+    ) -> str:
+        """Copy, move, or rename a Vivado project on disk (no Vivado, no delete).
+
+        A project is the .xpr plus sibling dirs ({name}.srcs, .runs, .cache, …).
+        This copies/moves that whole cluster and rewrites the .xpr Path= plus
+        any absolute paths that still pointed at the old directory.
+
+        action: copy | move | rename  (delete is not offered)
+        source: .xpr path or the project directory
+        destination: new project directory (required for copy/move)
+        new_name: new .xpr stem (required for rename; optional on copy/move)
+        include_generated: copy .runs/.cache/.gen too (default true so a
+          previously-built project stays built). Ignored for move (always full).
+        overwrite: replace destination if it already looks like a Vivado project
+
+        After copy/move, open_project on the new .xpr. If synth then fails on a
+        missing DCP, call manage_checkpoints(action='list') then 'clean'.
+        """
+        from ..analysis.project_files import (
+            ProjectFilesError,
+        )
+        from ..analysis.project_files import (
+            manage_project_files as _run,
+        )
+        try:
+            data = _run(
+                action,
+                source,
+                destination=destination,
+                new_name=new_name,
+                include_generated=include_generated,
+                overwrite=overwrite,
+            )
+        except ProjectFilesError as exc:
+            return fail(exc.code, str(exc), hint=exc.hint)
+        if data["action"] == "copy":
+            hint = (
+                f"Copied to {data['xpr']}. Next: open_project on that path. "
+                "If synth complains about a DCP, manage_checkpoints(action='clean')."
+            )
+        elif data["action"] == "move":
+            hint = f"Moved to {data['xpr']}. Open that .xpr; the old path is gone."
+        else:
+            hint = f"Renamed to {data['xpr']}. Use this path with open_project."
+        return ok(data, hint)

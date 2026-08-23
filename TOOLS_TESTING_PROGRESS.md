@@ -3,7 +3,7 @@
 Чеклист для пошаговой проверки всех инструментов `vivado-mcp-unified` на
 живом Vivado. Группы соответствуют модулям в `src/vivado_mcp_unified/tools/`.
 
-**Всего: 100 тулов** (94 + 6 UART-тулов, добавленных сверх исходного плана).
+Число тулов не фиксировано: схлопываем, когда действие естественно одно.
 
 Легенда:
 - `[x]` — проверен, OK
@@ -29,6 +29,36 @@ JTAG `/dev/ttyUSB0` Digilent, UART `/dev/ttyUSB1` CH340 38400). См. замет
 имеет 4 внешних порта — `clk`, `rst_n`, `rs232_rx` (in), `rs232_tx` (**out**).
 
 ### Заметки по сессиям
+
+**2026-08-23 (сессия 7, Windows, Vivado 2025.2):**
+- Схлопнуты `write_checkpoint`/`open_checkpoint` в `manage_checkpoints`
+  (list/clean offline; write/open/open_run/close/current с сессией).
+  `manage_project_files` — copy/move/rename без delete.
+- **Грабля `current_design`:** в 2025.2 без открытого design команда
+  возвращает пустую строку, а не ошибку. Хендлеры `current_design` /
+  `close_design` / `write_checkpoint` / `open_run` трактуют `""` как «нет design».
+- Filesystem live на копиях `C:\AMDDesignTools\Projects` (оригиналы не трогали;
+  scratch `_mcp_scratch`): copy `01_LED` сохранил `.runs` и `.bit`; rename
+  сиблингов ок; `09_UART` incremental DCP — `breath_led.dcp` (чужой PWM) **есть
+  на диске**, list не считает missing; clean incremental снимает ref и файл.
+- Plugin handlers live: `open_run synth_1` → `write_checkpoint` (158 KB dcp) →
+  `current_design` → `close_design`. После copy+rename `led_renamed.xpr`
+  runs остались Complete.
+- Жёсткий бюджет «100 тулов» убран из README/CLAUDE.
+
+**2026-08-23 (сессия 8, после перезапуска MCP в Cursor):**
+- Поверхность тулов: `manage_checkpoints` и `manage_project_files` видны;
+  отдельных `write_checkpoint`/`open_checkpoint` нет. CRC bundled = installed =
+  loaded (`90090cb5`).
+- MCP live, offline: `manage_checkpoints list` на оригиналах `01_LED`/`09_UART`
+  (6 dcp, missing=0; у UART incremental — чужой `breath_led.dcp`, файл на диске);
+  `clean dry_run` + `clean` incremental на копии PWM; `manage_project_files`
+  copy `07_PWM` → `_mcp_scratch`, rename `pwm_renamed`, move; `delete` →
+  `INVALID_PARAMS`.
+- MCP live, сессия attach:7654: `open_project` копии `led_renamed.xpr` (runs
+  Complete после copy+rename) → `current` (open=false) → `write`+`run=synth_1`
+  (`mcp_via_tool.dcp`) → `current` (flash_led) → `close` → `open` этого dcp
+  (part/top ок) → `close`. Оригиналы не трогали.
 
 **2026-07-07 (сессия 1):**
 - **Баг `wait_on_run` (исправлен, коммит d35a8f5):** статус `Out-of-date` + progress 100
@@ -178,7 +208,7 @@ Hardware до 12/12 живьём на дизайне `13_FIFO_ILA_XSIM` (2×ILA 
 - [x] `get_version`
 - [x] `reload_plugin`
 
-## Project (`project_tools.py`) — 10 / 10 OK
+## Project (`project_tools.py`) — 9 / 9 (manage_checkpoints: unit + filesystem + plugin live)
 
 - [x] `open_project`
 - [x] `create_project` (сессия 3, scratch в headless-2)
@@ -187,8 +217,7 @@ Hardware до 12/12 живьём на дизайне `13_FIFO_ILA_XSIM` (2×ILA 
 - [x] `add_sources` (сессия 3, 3 UART-файла в live + scratch)
 - [x] `add_constraints`
 - [x] `set_top`
-- [x] `write_checkpoint`
-- [x] `open_checkpoint`
+- [x] `manage_checkpoints` (list/clean/write/open/open_run/close/current — MCP live после рестарта, сессия 8)
 - [x] `write_xdc`
 
 ## Flow (`flow_tools.py`) — 9 / 9 OK
@@ -258,7 +287,7 @@ Hardware до 12/12 живьём на дизайне `13_FIFO_ILA_XSIM` (2×ILA 
 - [x] `xdc_auto_fix` (dry_run)
 - [x] `verify_io_placement`
 
-## Offline (`offline_tools.py`) — 6 / 6 OK
+## Offline (`offline_tools.py`) — 7 / 7 (manage_project_files — unit + filesystem live)
 
 - [x] `parse_xpr`
 - [x] `parse_bit_header`
@@ -266,6 +295,7 @@ Hardware до 12/12 живьём на дизайне `13_FIFO_ILA_XSIM` (2×ILA 
 - [x] `parse_report_file` (timing/io .rpt; не runme.log)
 - [x] `compare_xci` (JSON .xci fix, сессия 2)
 - [x] `verilog_compile_check` (без iverilog, hint)
+- [x] `manage_project_files` (copy/move/rename, без delete; MCP live copy/rename/move PWM-копии, сессия 8)
 
 ## Constraints (`constraint_tools.py`) — 8 / 8 OK
 

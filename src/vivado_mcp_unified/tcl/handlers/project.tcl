@@ -189,9 +189,9 @@ proc ::vmcp::handlers::project::_gather_info {} {
 #   path (string, required) — destination .dcp file path
 # ------------------------------------------------------------------------------
 proc ::vmcp::handlers::project::write_checkpoint {client_id req_id params} {
-    if {[catch {current_project} cp]} {
+    if {[catch {::current_design} cd] || $cd eq ""} {
         ::vmcp::protocol::send_error $client_id $req_id \
-            "NO_PROJECT" "No open project"
+            "NO_DESIGN" "No open design. open_run or open a checkpoint first."
         return
     }
     if {![dict exists $params path]} {

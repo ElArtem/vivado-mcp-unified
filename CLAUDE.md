@@ -1,6 +1,6 @@
 # vivado-mcp-unified — контекст проекта
 
-Единый MCP-сервер для AMD/Xilinx Vivado: 100 инструментов, объединяющих
+Единый MCP-сервер для AMD/Xilinx Vivado: набор инструментов, объединяющих
 сильные стороны четырёх открытых Vivado-MCP (план и обоснование —
 `../plan.md`).
 Разработка ведётся поэтапно (этапы 0–5 завершены, этап 6 «полировка» — в
@@ -49,7 +49,7 @@ Python MCP server (FastMCP)  — src/vivado_mcp_unified/
 | `src/vivado_mcp_unified/serial/` | SerialManager: именованные UART-подключения (pyserial), независимо от Vivado |
 | `src/vivado_mcp_unified/transport/` | NDJSON TCP-клиент (порт из vivado-mcp-server, MIT) |
 | `src/vivado_mcp_unified/tools/` | Python-обёртки: session, project, flow, report, netlist, sim, diag, xdc, offline, constraint, hardware, uart |
-| `src/vivado_mcp_unified/analysis/` | 18 offline-модулей (порт mapleleaves, MIT): парсеры xpr/bit/ltx/xci/отчётов, warning-классификация, xdc lint/fix, suggestion engine |
+| `src/vivado_mcp_unified/analysis/` | 18 offline-модулей (порт mapleleaves, MIT): парсеры xpr/bit/ltx/xci/отчётов, warning-классификация, xdc lint/fix, suggestion engine, плюс filesystem copy/move/rename проектов и DCP list/clean |
 | `src/vivado_mcp_unified/tcl/` | TCL-плагин: `vivado_server.tcl` (bootstrap), `server/` (core/dispatcher/protocol), `handlers/*.tcl`, `lib/json.tcl` |
 | `tests/` | 461 pytest (390 — портированные донорские parser-тесты в `tests/analysis/` + fixtures) |
 | `tests/07_PWM/` | Заведомо рабочий проект пользователя под плату A7-LITE (эталон настроек: part `xc7a100tfgg484-2`) |
@@ -80,10 +80,10 @@ Python MCP server (FastMCP)  — src/vivado_mcp_unified/
    дети сервера, зачищаются при shutdown.
 4. Описания тулов пишутся «для LLM без контекста»: что делает, когда звать,
    какие следующие шаги; ответы дополняются `hint`.
-5. Тул-бюджет ~100 — новые тулы добавлять только со схлопыванием
-   (пример: list_hw_axis → get_hw_info, set_ila_trigger → arm_ila; UART
-   добавлен сразу как 6 схлопнутых тулов, включая композитный
-   uart_send_and_expect вместо отдельных write+read+match).
+5. Новые тулы схлопывать, когда действие естественно одно (пример:
+   list_hw_axis → get_hw_info, set_ila_trigger → arm_ila, copy/move/rename →
+   manage_project_files, write/open checkpoint + DCP hygiene →
+   manage_checkpoints). Жёсткого лимита на число тулов нет.
 
 ## Известные грабли (проверено живьём)
 

@@ -190,6 +190,55 @@ async def test_get_cells_pagination_hint(env):
     assert "5000" in resp["hint"]
 
 
+async def test_manage_checkpoints_write_opens_run_first(env):
+    mcp, _, _, fake = env
+    fake.handlers["open_run"] = {"run": "synth_1", "opened": True, "part": "xc7", "top": "top"}
+    fake.handlers["write_checkpoint"] = {"path": "/tmp/top.dcp", "written": True}
+    resp = await _call(mcp, "manage_checkpoints", {
+        "action": "write", "path": "/tmp/top.dcp", "run": "synth_1",
+    })
+    assert resp["ok"] is True
+    commands = [r["command"] for r in fake.received]
+    assert "open_run" in commands
+    assert "write_checkpoint" in commands
+    assert fake.received[-1]["command"] == "write_checkpoint"
+
+
+async def test_manage_checkpoints_open_and_open_run(env):
+    mcp, _, _, fake = env
+    fake.handlers["open_checkpoint"] = {"path": "/x.dcp", "opened": True}
+    fake.handlers["open_run"] = {"run": "impl_1", "opened": True}
+    resp = await _call(mcp, "manage_checkpoints", {"action": "open", "path": "/x.dcp"})
+    assert resp["ok"] is True
+    assert fake.received[-1]["command"] == "open_checkpoint"
+    resp = await _call(mcp, "manage_checkpoints", {"action": "open_run", "run": "impl_1"})
+    assert resp["ok"] is True
+    assert fake.received[-1]["params"]["run"] == "impl_1"
+
+
+async def test_manage_checkpoints_rejects_unknown_action(env):
+    mcp, _, _, _ = env
+    resp = await _call(mcp, "manage_checkpoints", {"action": "delete"})
+    assert resp["ok"] is False
+    assert resp["error"]["code"] == "INVALID_PARAMS"
+
+
+async def test_manage_checkpoints_list_and_clean_offline(env, tmp_path):
+    from tests.analysis.test_checkpoints import _make_project
+    mcp, _, _, _ = env
+    xpr = _make_project(tmp_path)
+    listed = await _call(mcp, "manage_checkpoints", {"action": "list", "path": str(xpr)})
+    assert listed["ok"] is True
+    assert listed["data"]["file_count"] == 2
+    assert listed["data"]["missing_count"] == 0
+    cleaned = await _call(mcp, "manage_checkpoints", {
+        "action": "clean", "path": str(xpr), "scope": "incremental",
+    })
+    assert cleaned["ok"] is True
+    assert cleaned["data"]["deleted_count"] >= 1
+    assert (xpr.parent / "demo.runs" / "synth_1" / "top.dcp").is_file()
+
+
 async def test_get_recent_events_reads_session_buffer(env):
     mcp, _, session, _ = env
     session.events.append({"ts": 1.0, "event": "run_complete",
