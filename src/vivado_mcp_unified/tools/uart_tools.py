@@ -16,6 +16,7 @@ import asyncio
 import functools
 import logging
 import re
+import sys
 import time
 
 import serial
@@ -80,6 +81,17 @@ def _uart_tool_errors(func):
     return wrapper
 
 
+def _empty_ports_hint() -> str:
+    if sys.platform == "win32":
+        return (
+            "No serial ports found. Check the cable and the COM driver "
+            "(CH340, CP210x, or FTDI VCP)."
+        )
+    return (
+        "No serial ports found. Check the cable/driver and this user's udev permissions."
+    )
+
+
 def register(mcp, manager: SerialManager) -> None:
 
     @mcp.tool()
@@ -110,7 +122,7 @@ def register(mcp, manager: SerialManager) -> None:
         hint = (
             "Use uart_open(port=<device>) to connect."
             if data["ports"]
-            else "No serial ports found. Check the cable/driver and this user's udev permissions."
+            else _empty_ports_hint()
         )
         return ok(data, hint=hint)
 

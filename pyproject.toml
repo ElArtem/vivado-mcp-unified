@@ -12,7 +12,9 @@ license = { text = "MIT" }
 keywords = ["mcp", "vivado", "xilinx", "amd", "fpga", "tcl", "model-context-protocol"]
 
 dependencies = [
-    "mcp>=1.0",
+    # FastMCP 1.x is sessionful (matches Vivado). MCP 2.0 is stateless and
+    # breaks mcp.server.fastmcp; pip install mcp now resolves to 2.x.
+    "mcp>=1.29,<2",
     "anyio>=4.2",
     "pyserial>=3.5",
 ]

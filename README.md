@@ -38,6 +38,8 @@ vivado-mcp-unified doctor
 
 Конфиг MCP-клиента (Cursor / Claude Code):
 
+Linux / macOS:
+
 ```json
 {
   "mcpServers": {
@@ -48,6 +50,21 @@ vivado-mcp-unified doctor
   }
 }
 ```
+
+Windows (после `uv venv` / `python -m venv .venv`):
+
+```json
+{
+  "mcpServers": {
+    "vivado": {
+      "command": "C:\\path\\to\\vivado-mcp-unified\\.venv\\Scripts\\vivado-mcp-unified.exe",
+      "args": ["serve"]
+    }
+  }
+}
+```
+
+На Windows USB-UART виден как `COMx` (драйвер CH340 / CP210x / FTDI VCP). Правила udev не нужны. `connect_hw` без кабеля закономерно возвращает `NO_HW_TARGET` — для проверки MCP, синтеза и xsim плата не требуется.
 
 ## Инструменты (этапы 1–5)
 
@@ -151,7 +168,10 @@ README eng, CI).
 
 ```bash
 uv pip install -e '.[dev]'
+# Linux / macOS:
 .venv/bin/python -m pytest
+# Windows:
+.venv\Scripts\python -m pytest
 ```
 
 TCL-плагин: `src/vivado_mcp_unified/tcl/` (порт из

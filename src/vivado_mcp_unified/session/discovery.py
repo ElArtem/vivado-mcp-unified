@@ -7,6 +7,8 @@ Search order:
          Linux:   ~/AMD/<ver>/Vivado, /opt/Xilinx/Vivado/<ver>, /tools/Xilinx/Vivado/<ver>,
                   ~/Xilinx/Vivado/<ver>
          Windows: C:/Xilinx/Vivado/<ver>, C:/AMD/Vivado/<ver>
+                  AMD 2024.x+ unified: C:/Xilinx/<ver>/Vivado, C:/AMD/<ver>/Vivado
+                  and C:/AMDDesignTools/<ver>/Vivado, C:/XilinxDesignTools/<ver>/Vivado
 """
 
 from __future__ import annotations
@@ -42,11 +44,55 @@ def _version_from_path(path: Path) -> str:
     return m.group(1) if m else "unknown"
 
 
+def _windows_vendor_roots() -> list[Path]:
+    return [
+        Path("C:/Xilinx"),
+        Path("C:/AMD"),
+        Path("C:/AMDDesignTools"),
+        Path("C:/XilinxDesignTools"),
+    ]
+
+
+def _collect_install_dirs(vendor_roots: list[Path]) -> list[Path]:
+    """Collect Vivado version directories under vendor roots.
+
+    Layouts:
+      <vendor>/Vivado/<ver>     classic (C:/Xilinx/Vivado/2023.2)
+      <vendor>/<ver>/Vivado     AMD 2024.x+ unified (C:/AMD/2025.2/Vivado)
+    """
+    found: list[Path] = []
+    seen: set[str] = set()
+
+    def add(path: Path) -> None:
+        try:
+            key = str(path.resolve())
+        except OSError:
+            key = str(path)
+        if key in seen:
+            return
+        seen.add(key)
+        found.append(path)
+
+    for vendor in vendor_roots:
+        if not vendor.is_dir():
+            continue
+        classic = vendor / "Vivado"
+        if classic.is_dir():
+            for child in classic.iterdir():
+                if child.is_dir():
+                    add(child)
+        for child in vendor.iterdir():
+            if child.is_dir() and _VERSION_RE.search(child.name):
+                vivado = child / "Vivado"
+                if vivado.is_dir():
+                    add(vivado)
+    return found
+
+
 def _scan_roots() -> list[Path]:
     home = Path.home()
     if sys.platform == "win32":
-        roots = [Path("C:/Xilinx/Vivado"), Path("C:/AMD/Vivado")]
-        return [d for r in roots if r.is_dir() for d in r.iterdir() if d.is_dir()]
+        return _collect_install_dirs(_windows_vendor_roots())
     candidates: list[Path] = []
     # ~/AMD/<ver>/Vivado layout (2024.x+ AMD unified installer)
     amd = home / "AMD"

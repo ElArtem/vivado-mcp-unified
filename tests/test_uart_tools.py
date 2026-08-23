@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 
 import pytest
 from mcp.server.fastmcp import FastMCP
@@ -171,3 +172,20 @@ async def test_list_serial_ports(monkeypatch, env):
     assert r["ok"] is True
     assert r["data"]["ports"][0]["device"] == "/dev/ttyUSB0"
     assert r["data"]["ports"][0]["vid"] == 0x1A86
+
+
+async def test_list_serial_ports_empty_hint(monkeypatch, env):
+    mcp, _manager = env
+    monkeypatch.setattr(
+        "vivado_mcp_unified.tools.uart_tools.list_ports.comports",
+        lambda: [],
+    )
+    r = await _call(mcp, "list_serial_ports", {})
+    assert r["ok"] is True
+    assert r["data"]["ports"] == []
+    hint = r.get("hint") or ""
+    if sys.platform == "win32":
+        assert "udev" not in hint.lower()
+        assert "COM" in hint or "CH340" in hint or "VCP" in hint
+    else:
+        assert "udev" in hint.lower()

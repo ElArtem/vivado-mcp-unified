@@ -63,8 +63,13 @@ proc ::vmcp::handlers::hardware::connect {client_id req_id params} {
             [dict get $opts -errorinfo]
         return
     }
-    # Select hw_target.
-    set targets [get_hw_targets]
+    # Select hw_target. Without a cable get_hw_targets may throw
+    # "failed due to earlier errors" instead of returning {}.
+    if {[catch {set targets [get_hw_targets]} err]} {
+        ::vmcp::protocol::send_error $client_id $req_id \
+            "NO_HW_TARGET" "No hw_targets detected on $url ($err)"
+        return
+    }
     if {[llength $targets] == 0} {
         ::vmcp::protocol::send_error $client_id $req_id \
             "NO_HW_TARGET" "No hw_targets detected on $url"

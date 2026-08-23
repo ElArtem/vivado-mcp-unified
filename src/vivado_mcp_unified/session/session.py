@@ -17,6 +17,8 @@ import asyncio
 import logging
 import os
 import socket
+import subprocess
+import sys
 import time
 from collections import deque
 from pathlib import Path
@@ -34,6 +36,71 @@ VALID_MODES: tuple[str, ...] = ("attach", "gui", "headless")
 
 class SessionError(Exception):
     """Session lifecycle error with an actionable message."""
+
+
+# Windows CreateProcess flags (constants are missing from subprocess on POSIX).
+_CREATE_NEW_PROCESS_GROUP = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+_CREATE_BREAKAWAY_FROM_JOB = getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000)
+_CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+
+
+def tcl_cli_path(path: Path | str) -> str:
+    """Forward-slash path for Vivado Tcl (`-source` / `-log` / `source`)."""
+    return Path(path).as_posix()
+
+
+def vivado_spawn_argv(exe: str, args: list[str], *, platform: str | None = None) -> list[str]:
+    """Argv for CreateProcess. Windows cannot exec `.bat`/`.cmd` directly."""
+    plat = sys.platform if platform is None else platform
+    argv = [exe, *args]
+    if plat == "win32" and Path(exe).suffix.lower() in {".bat", ".cmd"}:
+        comspec = os.environ.get("COMSPEC", "cmd.exe")
+        return [comspec, "/c", subprocess.list2cmdline(argv)]
+    return argv
+
+
+def vivado_popen_kwargs(*, platform: str | None = None) -> dict:
+    """Popen kwargs so a spawned Vivado survives MCP job teardown on Windows."""
+    plat = sys.platform if platform is None else platform
+    if plat == "win32":
+        return {
+            "creationflags": _CREATE_NEW_PROCESS_GROUP | _CREATE_BREAKAWAY_FROM_JOB,
+        }
+    return {"start_new_session": True}
+
+
+async def _create_vivado_process(argv: list[str], **common):
+    extra = vivado_popen_kwargs()
+    try:
+        return await asyncio.create_subprocess_exec(*argv, **common, **extra)
+    except OSError:
+        flags = extra.get("creationflags", 0)
+        if sys.platform == "win32" and flags & _CREATE_BREAKAWAY_FROM_JOB:
+            log.warning("CREATE_BREAKAWAY_FROM_JOB rejected; retrying without it")
+            extra = {"creationflags": _CREATE_NEW_PROCESS_GROUP}
+            return await asyncio.create_subprocess_exec(*argv, **common, **extra)
+        raise
+
+
+async def _kill_process_tree(proc: asyncio.subprocess.Process, *, force: bool) -> None:
+    """Stop a spawned Vivado. On Windows the Popen pid is often cmd.exe wrapping vivado.bat."""
+    if proc.returncode is not None:
+        return
+    if sys.platform == "win32":
+        args = ["taskkill", "/T", "/PID", str(proc.pid)]
+        if force:
+            args.insert(1, "/F")
+        await asyncio.to_thread(
+            subprocess.run,
+            args,
+            capture_output=True,
+            creationflags=_CREATE_NO_WINDOW,
+        )
+        return
+    if force:
+        proc.kill()
+    else:
+        proc.terminate()
 
 
 def _find_free_port(host: str, candidates: list[int], busy: set[int]) -> int:
@@ -142,23 +209,22 @@ class VivadoSession:
         env = dict(os.environ)
         env["VMCP_PORT"] = str(self.port)
         env["VMCP_HOST"] = self.host
-        env["VMCP_LOGFILE"] = str(self.workdir / "vmcp.log")
+        env["VMCP_LOGFILE"] = tcl_cli_path(self.workdir / "vmcp.log")
 
         vivado_mode = "gui" if self.mode == "gui" else "batch"
-        cmd = [
-            exe, "-mode", vivado_mode,
-            "-source", str(wrapper),
-            "-nojournal", "-log", str(self.workdir / "vivado.log"),
-        ]
+        cmd = vivado_spawn_argv(exe, [
+            "-mode", vivado_mode,
+            "-source", tcl_cli_path(wrapper),
+            "-nojournal", "-log", tcl_cli_path(self.workdir / "vivado.log"),
+        ])
         log.info("spawning session %s: %s (port %d)", self.session_id, " ".join(cmd), self.port)
-        self.proc = await asyncio.create_subprocess_exec(
-            *cmd,
+        self.proc = await _create_vivado_process(
+            cmd,
             cwd=str(self.workdir),
             env=env,
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.DEVNULL,
-            start_new_session=True,
         )
 
         ready_timeout = (
@@ -227,11 +293,15 @@ class VivadoSession:
             await self.client.close()
             self.client = None
         if self.proc is not None and self.proc.returncode is None:
-            self.proc.terminate()
+            await _kill_process_tree(self.proc, force=False)
             try:
                 await asyncio.wait_for(self.proc.wait(), timeout=10)
             except asyncio.TimeoutError:
-                self.proc.kill()
+                await _kill_process_tree(self.proc, force=True)
+                try:
+                    await asyncio.wait_for(self.proc.wait(), timeout=5)
+                except asyncio.TimeoutError:
+                    self.proc.kill()
 
     # ------------------------------------------------------------------ runtime
     @property
@@ -283,11 +353,15 @@ class VivadoSession:
             except asyncio.TimeoutError:
                 log.warning("session %s: Vivado did not exit gracefully, terminating",
                             self.session_id)
-                self.proc.terminate()
+                await _kill_process_tree(self.proc, force=False)
                 try:
                     await asyncio.wait_for(self.proc.wait(), timeout=10)
                 except asyncio.TimeoutError:
-                    self.proc.kill()
+                    await _kill_process_tree(self.proc, force=True)
+                    try:
+                        await asyncio.wait_for(self.proc.wait(), timeout=5)
+                    except asyncio.TimeoutError:
+                        self.proc.kill()
             self.proc = None
         self.state = "stopped"
 
