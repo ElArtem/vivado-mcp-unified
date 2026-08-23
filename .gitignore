@@ -4,6 +4,23 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 dist/
+.Xil/
+.claude/
+
+# Accidental local dump of the FPGA tree (other MCPs, PDFs, Vivado projects).
+# Never commit this — it is not part of vivado-mcp-unified.
+FPGA/
+
+# Local dump / third-party FPGA tree, not part of this MCP.
+tests/PCILEECH_ENIGMA_X1/
+
+# Vivado generated trees (sources stay in *.srcs / *.xpr)
+**/*.cache/
+**/*.runs/
+**/*.sim/
+**/*.hw/
+**/*.ip_user_files/
+**/*.gen/
 
 # Vivado test project artifacts
 tests/13_FIFO_ILA_UART_XSIM/proj/
