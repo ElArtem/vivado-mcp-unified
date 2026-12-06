@@ -4,12 +4,29 @@ build-backend = "hatchling.build"
 
 [project]
 name = "vivado-mcp-unified"
-version = "0.1.0"
+version = "1.0.0"
 description = "Unified Vivado MCP server: TCL plugin transport, attach/spawn-gui/spawn-headless session modes."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 keywords = ["mcp", "vivado", "xilinx", "amd", "fpga", "tcl", "model-context-protocol"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "Topic :: Scientific/Engineering :: Electronic Design Automation (EDA)",
+    "Topic :: Software Development :: Testing",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Operating System :: OS Independent",
+]
+
+[project.urls]
+Homepage = "https://github.com/yourusername/vivado-mcp-unified"
+Repository = "https://github.com/yourusername/vivado-mcp-unified"
+Issues = "https://github.com/yourusername/vivado-mcp-unified/issues"
 
 dependencies = [
     # FastMCP 1.x is sessionful (matches Vivado). MCP 2.0 is stateless and

@@ -7,6 +7,9 @@ dist/
 .Xil/
 .claude/
 
+# Internal development documents (not for public repo)
+CLAUDE.md
+
 # Accidental local dump of the FPGA tree (other MCPs, PDFs, Vivado projects).
 # Never commit this — it is not part of vivado-mcp-unified.
 FPGA/
